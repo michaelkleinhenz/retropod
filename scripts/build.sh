@@ -5,6 +5,8 @@
 set -euo pipefail
 LINUX=linux-6.18.71 UBOOT=u-boot-2026.07 BUSYBOX=busybox-1_36_1 TINYALSA=tinyalsa-2.0.0
 STB=stb LIBYAML=libyaml GPSP=gpsp PICODRIVE=picodrive PCE=beetle-pce-fast-libretro
+GAMBATTE=gambatte-libretro FCEUMM=libretro-fceumm SNES=snes9x2005 SNES_LIGHT=snes9x2002
+GNGEO=gngeo
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 BOARD=$TOP/board/trimui-model-s
 W=$(cd "${1:?build directory missing}" && pwd)
@@ -59,7 +61,25 @@ make -s -C "$W/$PICODRIVE" -f Makefile.libretro platform=miyoo CC=${CROSS_COMPIL
 	SHARED="-shared -Wl,--no-undefined" LIBM=-lm >/dev/null 2>&1
 make -s -C "$W/$PCE" platform=miyoo CC=${CROSS_COMPILE}gcc CXX=${CROSS_COMPILE}gcc AR=${CROSS_COMPILE}ar $J \
 	SHARED="-shared -Wl,--no-undefined -Wl,--version-script=link.T -Wl,--no-as-needed -lm" >/dev/null 2>&1
-cp "$W/$GPSP/gpsp_libretro.so" "$W/$PICODRIVE/picodrive_libretro.so" "$W/$PCE/mednafen_pce_fast_libretro.so" "$OUT/cores/"
+core() { # FOLDER MAKEFILE [VARIABLE=VALUE ...]: all of these know the "miyoo" handheld, which has the same processor
+	local d=$1 m=$2; shift 2
+	make -s -C "$W/$d" -f "$m" platform=miyoo CC="${CROSS_COMPILE}gcc -static-libgcc" \
+		CXX="${CROSS_COMPILE}g++ -static-libgcc" LD="${CROSS_COMPILE}g++ -static-libgcc" AR=${CROSS_COMPILE}ar $J "$@" >"$W/$d.log" 2>&1 ||
+		{ tail -n 20 "$W/$d.log"; exit 1; }
+}
+core $GAMBATTE Makefile.libretro SHARED="-shared -static-libstdc++ -static-libgcc -Wl,--no-undefined -Wl,--version-script=libgambatte/libretro/link.T"
+core $FCEUMM Makefile.libretro
+core $SNES Makefile SHARED="-shared -static-libgcc -Wl,--version-script=link.T" fpic=-fPIC
+core $SNES_LIGHT Makefile
+mkdir -p "$W/neogeo-core"
+make -s -C "$TOP/cores/neogeo" GNGEO="$W/$GNGEO" PICODRIVE="$W/$PICODRIVE" OBJ="$W/neogeo-core" OUT="$OUT/cores/neogeo_libretro.so" $J >"$W/neogeo-core.log" 2>&1 ||
+	{ tail -n 20 "$W/neogeo-core.log"; exit 1; }
+cp "$W/$GPSP/gpsp_libretro.so" "$W/$PICODRIVE/picodrive_libretro.so" "$W/$PCE/mednafen_pce_fast_libretro.so" \
+	"$W/$GAMBATTE/gambatte_libretro.so" "$W/$FCEUMM/fceumm_libretro.so" "$W/$SNES/snes9x2005_libretro.so" \
+	"$W/$SNES_LIGHT/snes9x2002_libretro.so" "$OUT/cores/"
+if ${CROSS_COMPILE}readelf -d "$OUT"/cores/*.so | grep NEEDED | grep -vE '\[(libc\.so\.6|libm\.so\.6|ld-linux\.so\.3)\]'; then
+	echo "a core needs a library that is not in the firmware" >&2; exit 1
+fi
 ${CROSS_COMPILE}strip --strip-unneeded "$OUT"/cores/*.so
 
 # Launcher and player, with the C library they and the cores share
@@ -72,7 +92,7 @@ ${CROSS_COMPILE}strip --strip-unneeded "$ROOT"/lib/lib*.so.6
 
 # What a new card starts with: instructions and empty folders, no games
 cp -r "$TOP/demo/card/." "$ROOT/share/starter/"
-mkdir -p "$ROOT/share/starter"/{roms,art}
+mkdir -p "$ROOT/share/starter"/{roms,art,bios}
 
 # Linux, with the root filesystem built in
 cd "$W/$LINUX"

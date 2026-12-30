@@ -14,14 +14,20 @@ Add a game
                                        transparent background
     box: art/mygame-box.jpg            front of the box
     screenshot: art/mygame-screen.png
-    type: GBA                          GBA, GENESIS or TG16
+    type: GBA                          GBA, GB, GBC, NES, SNES, GENESIS, SMS,
+                                       GG, TG16 or NEOGEO
     rom: roms/mygame.gba
 
   Or let the script "addgame.py" from the project do it: it looks the game up
   on ScreenScraper and adds pictures, text and the entry.
 
   Put a text in quotes if it contains a colon:  title: "Game: The Sequel"
-  Games have to be unpacked, not in a zip file.
+  Games have to be unpacked, not in a zip file. Neo Geo games are the exception:
+  their zip files stay as they are.
+
+  Neo Geo games also need the BIOS: put neogeo.zip into "bios". A game gets
+  unpacked when you start it for the first time. The large ones take a while.
+  If a SNES game stutters, try the type SNES-LIGHT.
 
 Buttons
   A is the lower, B the right, X the left and Y the upper button. RetroPod asks
@@ -39,9 +45,15 @@ Buttons
   GBA           A and B are A and B; X and Y press them rapidly
   Genesis       A and B are A and B; Y or R is C
   TG16          A is I, B is II, Start is Run
+  SNES          A, B, X, Y, L and R are the same
+  NES, Game Boy A and B are A and B
+  SMS, GG       A is 1, B is 2
+  Neo Geo       A, B, X, Y are A, B, C, D. Select inserts a coin
 
 Folders
   saves         saved games (.sav) and save states (.state1 to .state5),
                 named after the game file: mygame.gba.sav
+  bios          neogeo.zip, for Neo Geo games
+  cache         unpacked Neo Geo games. May be deleted at any time
   cores         optional: more emulators, see systems.yaml in the project
   .retropod     settings, favorites, picture cache and log.txt for troubleshooting

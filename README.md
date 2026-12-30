@@ -10,9 +10,8 @@ one shelf with all your games, whatever console they came from.
 - Own system: mainline U-Boot and Linux 6.18, no stock binaries
 - Runs entirely from the SD card. The internal flash driver is left out, so stock
   stays untouched: remove the card to get it back
-- GBA through [gpSP](https://github.com/libretro/gpsp), Genesis / Mega Drive through
-  [PicoDrive](https://github.com/libretro/picodrive), TurboGrafx-16 / PC Engine through
-  [Beetle PCE Fast](https://github.com/libretro/beetle-pce-fast-libretro); more can be added
+- Plays GBA, Game Boy (Color), NES, SNES, Genesis / Mega Drive, Master System, Game Gear,
+  TurboGrafx-16 / PC Engine and Neo Geo games; more can be added
 - The art of your games is the interface: the screenshot fills the screen, the boxes stand
   on a shelf and can be turned around. Left alone for 25 seconds, it shows off your
   games one by one; after four minutes it goes dark to save the battery
@@ -32,6 +31,10 @@ RetroPod asks for the four once, on its first start; "Set up buttons" in the set
 | GBA | A | B | A, rapid | B, rapid | L | R |
 | Genesis | A | B | | C | | C |
 | TG16 | I | II | | | | |
+| SNES | A | B | X | Y | L | R |
+| NES, Game Boy | A | B | | | | |
+| Master System, Game Gear | 1 | 2 | | | | |
+| Neo Geo | A | B | C | D | | |
 
 On the shelf **Up** switches between all games and your favorites, **Select** picks a
 surprise and **Menu** opens the settings. Favorites and the filter are kept on the card
@@ -43,15 +46,27 @@ surprise and **Menu** opens the settings. Favorites and the filter are kept on t
 | Drive | Content |
 |---|---|
 | `SYSTEM` | Kernel and emulators. Only changes with an update |
-| `GAMES` | Yours: `games.yaml`, `roms`, `art`, `saves` |
+| `GAMES` | Yours: `games.yaml`, `roms`, `art`, `saves`, `bios` |
 
 Both are FAT32 and open on any computer. `GAMES` is there right after flashing, with
 about 250 MB, and grows to the whole card (up to 32 GB) when the device first starts.
 
 ## Games
 
-Games are described in `games.yaml`; see `demo/card/README.txt`. `type` is `GBA`,
-`GENESIS` or `TG16`.
+Games are described in `games.yaml`; see `demo/card/README.txt`. `type` is one of these:
+
+| `type` | File in `rom` | Emulator |
+|---|---|---|
+| `GBA` | .gba | [gpSP](https://github.com/libretro/gpsp) |
+| `GB`, `GBC` | .gb, .gbc | [Gambatte](https://github.com/libretro/gambatte-libretro) |
+| `NES` | .nes | [FCEUmm](https://github.com/libretro/libretro-fceumm) |
+| `SNES` | .sfc, .smc | [Snes9x 2005](https://github.com/libretro/snes9x2005) |
+| `SNES-LIGHT` | .sfc, .smc | [Snes9x 2002](https://github.com/libretro/snes9x2002), for games that stutter |
+| `GENESIS`, `SMS`, `GG` | .md, .sms, .gg | [PicoDrive](https://github.com/libretro/picodrive) |
+| `TG16` | .pce | [Beetle PCE Fast](https://github.com/libretro/beetle-pce-fast-libretro) |
+| `NEOGEO` | .zip | `cores/neogeo`, built on [GnGeo](https://github.com/dciabrin/gngeo) |
+
+SNES games with an additional processor in the cartridge (such as Super FX) may be too slow.
 
 ```yaml
 games:
@@ -66,6 +81,17 @@ games:
     rom: roms/mygame.gba
 ```
 
+### Neo Geo
+
+- A game is an arcade set, a zip file that stays packed. RetroPod recognises it by its content.
+  A variant of a game also needs the zip of the original next to it.
+- The BIOS, `neogeo.zip`, belongs into `bios`. It is not part of RetroPod.
+- The first start unpacks the game into `cache` on the card, which takes a while for the large
+  ones. Some games are larger than the console's 64 MB of memory; they are read from
+  there while you play. `cache` may be deleted at any time.
+- **Select** inserts a coin, **Start** begins. `neogeo_machine: console` in `systems.yaml` is the
+  home machine instead, which needs a BIOS of its own in `neogeo.zip` (`neo-epo.bin` or `neo-po.bin`).
+
 ### From ScreenScraper
 
 `tools/addgame.py` looks a game file up on [ScreenScraper](https://www.screenscraper.fr)
@@ -73,6 +99,7 @@ and adds the game, its pictures, texts and the YAML entry to the card:
 
     tools/addgame.py --setup                      # once
     tools/addgame.py "Some Game (Europe).gba" another.md
+    tools/addgame.py neogeo.zip                   # goes to the bios folder
 
 It needs Python 3.8, your free ScreenScraper account and the program
 [Skyscraper](https://github.com/Gemba/skyscraper), which does the asking: ScreenScraper
@@ -96,8 +123,8 @@ selects one through `systems.yaml`. No firmware change is needed:
 
 ```yaml
 systems:
-  - type: NES
-    aliases: [Famicom]
+  - type: LYNX
+    aliases: [Atari Lynx]
     core: some_libretro.so
     buttons: {A: A, B: B}   # only if the emulator names them differently
     options: {}
@@ -111,6 +138,7 @@ Built-in ones are in `app/systems.yaml`. Menu, save states and scaling come with
 |---|---|
 | `app/` | Startup picture, shelf, player with in-game menu |
 | `board/trimui-model-s/` | Device tree, display driver, kernel and U-Boot settings, startup |
+| `cores/neogeo/` | The Neo Geo emulator: GnGeo's machine as a libretro core that reads games from the card |
 | `demo/card/` | The files a new card starts with. It has no games |
 | `demo/starfall/` | A small GBA test game. It is not part of the image |
 | `docs/hardware.md` | Everything known about the hardware |
@@ -123,9 +151,10 @@ Built-in ones are in `app/systems.yaml`. Menu, save states and scaling come with
 
 On Ubuntu 24.04 with `g++ gcc-arm-linux-gnueabi libc6-dev-armel-cross gcc-arm-none-eabi
 flex bison bc swig libssl-dev libgnutls28-dev python3-dev python3-setuptools
-device-tree-compiler mtools dosfstools fdisk`. Unpack into one folder: `linux-6.18.71`,
+device-tree-compiler mtools dosfstools fdisk g++-arm-linux-gnueabi unzip`. Unpack into one folder: `linux-6.18.71`,
 `u-boot-2026.07`, `busybox-1_36_1`, `tinyalsa-2.0.0`, and clones of `stb`, `libyaml`,
-`gpsp`, `picodrive` (with submodules) and `beetle-pce-fast-libretro`. Then:
+`gpsp`, `picodrive` (with submodules), `beetle-pce-fast-libretro`, `gambatte-libretro`,
+`libretro-fceumm`, `snes9x2005`, `snes9x2002` and `gngeo` (dciabrin's). Then:
 
     scripts/build.sh FOLDER
 
@@ -150,10 +179,11 @@ overwritten in turn, so one of them is always complete. Quitting a game in its m
 
 ## Licences
 
-RetroPod is GPL-2.0-or-later. It uses gpSP, Beetle PCE Fast and BusyBox (GPL-2.0), Linux and U-Boot
+RetroPod is GPL-2.0-or-later. It uses gpSP, Beetle PCE Fast, Gambatte, FCEUmm and BusyBox (GPL-2.0), Linux and U-Boot
 (GPL-2.0), tinyalsa (BSD), libyaml (MIT), stb (public domain), glibc (LGPL-2.1) and
 the font Barlow Semi Condensed (OFL, see `app/fonts/OFL.txt`). The USB FIFO patch comes
 from [f1c200s-framework](https://github.com/wdalmut/f1c200s-framework) (GPL-2.0-or-later).
 
-**PicoDrive is not GPL.** Its licence forbids selling it or using it in a commercial
-product. That applies to every card image that contains it.
+**Not everything is GPL.** The licences of PicoDrive, both Snes9x versions and parts of the Neo Geo
+emulator (GnGeo's sound chip from MAME, DrZ80) forbid selling them or using them in a commercial
+product. That applies to every card image that contains them.

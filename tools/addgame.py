@@ -43,6 +43,13 @@ SYSTEMS = {
     'GBA': (12, 'gba', ('.gba', '.agb')),
     'GENESIS': (1, 'megadrive', ('.md', '.gen', '.smd', '.bin')),
     'TG16': (31, 'pcengine', ('.pce',)),
+    'NES': (3, 'nes', ('.nes',)),
+    'SNES': (4, 'snes', ('.sfc', '.smc')),
+    'GB': (9, 'gb', ('.gb',)),
+    'GBC': (10, 'gbc', ('.gbc',)),
+    'SMS': (2, 'mastersystem', ('.sms',)),
+    'GG': (21, 'gamegear', ('.gg',)),
+    'NEOGEO': (142, 'neogeo', ('.zip',)),
 }
 PAUSE = 1.2             # seconds between requests, as ScreenScraper asks for
 PICTURES = {            # field: (kinds in order of preference, largest width)
@@ -378,12 +385,17 @@ def pick_media(medias, kinds, regions):
 
 # ---------------------------------------------------------------- game files
 
-def read_game(path):
+def read_game(path, wanted):
     """Returns file name and content; takes a single game out of a zip file"""
-    if path.lower().endswith('.zip'):
-        known = tuple(e for *_, ext in SYSTEMS.values() for e in ext)
+    if path.lower().endswith('.zip') and wanted != 'NEOGEO':
+        known = tuple(e for kind, (*_, ext) in SYSTEMS.items() for e in ext if kind != 'NEOGEO')
         with zipfile.ZipFile(path) as z:
-            names = [n for n in z.namelist() if n.lower().endswith(known)]
+            names = z.namelist()
+            # A Neo Geo game is a zip with one file per chip, such as 201-p1.p1, 201-m1.m1, 201-c1.c1
+            chips = {m[1] for m in (re.search(r'[-_.]e?([pmcsv])g?\d', n.lower()) for n in names) if m}
+            if not wanted and {'p', 'm', 'c'} <= chips:
+                return read_game(path, 'NEOGEO')
+            names = [n for n in names if n.lower().endswith(known)]
             if len(names) != 1:
                 raise Problem(f'the zip file holds {len(names)} games; unpack it first')
             return os.path.basename(names[0].replace('\\', '/')), z.read(names[0])
@@ -404,8 +416,8 @@ def system_of(name, content, wanted):
 
 
 def without_header(content, kind):
-    """TG16 files may start with a copier header, which is not part of the game"""
-    return content[512:] if kind == 'TG16' and len(content) % 1024 == 512 else content
+    """TG16 and SNES files may start with a copier header, which is not part of the game"""
+    return content[512:] if kind in ('TG16', 'SNES') and len(content) % 1024 == 512 else content
 
 
 def fat_name(name):
@@ -518,8 +530,20 @@ def find_card():
     raise Stop('No RetroPod card found. Insert it, or name the drive GAMES with --card, for example --card /media/me/GAMES')
 
 
+def add_bios(path, card):
+    with open(path, 'rb') as f:
+        content = f.read()
+    os.makedirs(os.path.join(card, 'bios'), exist_ok=True)
+    write(os.path.join(card, 'bios', 'neogeo.zip'), content)
+    print('  is the BIOS that Neo Geo games need. Copied to the bios folder.')
+
+
 def add(path, card, games, scraper, args):
-    name, content = read_game(path)
+    if os.path.basename(path).lower() == 'neogeo.zip':
+        if not args.dry_run:
+            add_bios(path, card)
+        return False
+    name, content = read_game(path, args.type)
     kind = system_of(name, content, args.type)
     name = fat_name(name)
     rom = 'roms/' + name
@@ -590,6 +614,8 @@ def add(path, card, games, scraper, args):
         write(os.path.join(card, file), data)
     games.put(entry)
     games.save()
+    if kind == 'NEOGEO' and not os.path.exists(os.path.join(card, 'bios', 'neogeo.zip')):
+        print('  needs the Neo Geo BIOS, too: addgame.py neogeo.zip copies it to the card')
     return True
 
 

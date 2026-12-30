@@ -42,7 +42,7 @@ static struct {
 static struct retro_system_av_info av;
 static enum retro_pixel_format format = RETRO_PIXEL_FORMAT_0RGB1555;
 static retro_audio_buffer_status_callback_t buffer_status;
-static const char *games_dir, *rom;
+static const char *games_dir, *rom, *game_title;
 static char save_base[512];	/* GAMES_DIR/saves/ROM file name */
 static char **options;
 static int noptions;
@@ -256,9 +256,25 @@ static void core_log(enum retro_log_level level, const char *fmt, ...)
 	va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
 }
 
+static char core_error[256];	/* what the core itself has to say when it cannot start a game */
+
+/* A core that has long work to do before the game starts shows how far it is */
+static void show_progress(const char *what, int percent)
+{
+	const char *title = game_title, *a = getenv("RETROPOD_ACCENT");
+	uint16_t accent = a ? atoi(a) : RGB(255, 176, 46);
+	fill(&screen, 0, 0, SCREEN_W, SCREEN_H, C_BG);
+	gfx_glow(160, 250, 240, 130, accent, 70);
+	text_wrap(&screen, FONT_TITLE, 26, 28, 88, 28, 264, 2, 0, C_TEXT, title);
+	text_wrap(&screen, FONT_TEXT, 16, 28, 150, 19, 264, 2, 0, C_DIM, what);
+	gfx_round(&screen, 28, 190, 264, 8, 4, C_PANEL, 256);
+	if (percent > 2) gfx_round(&screen, 28, 190, 264 * (percent > 100 ? 100 : percent) / 100, 8, 4, accent, 256);
+	screen_show();
+}
+
 static bool environment(unsigned cmd, void *data)
 {
-	static char saves[512], system_dir[512];
+	static char saves[512], system_dir[512], cache_dir[512];
 	switch (cmd) {
 	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: format = *(enum retro_pixel_format *)data; return format <= RETRO_PIXEL_FORMAT_RGB565;
 	case RETRO_ENVIRONMENT_GET_CAN_DUPE: *(bool *)data = true; return true;
@@ -266,6 +282,16 @@ static bool environment(unsigned cmd, void *data)
 		snprintf(system_dir, sizeof(system_dir), "%s/bios", games_dir); *(const char **)data = system_dir; return true;
 	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
 		snprintf(saves, sizeof(saves), "%s/saves", games_dir); *(const char **)data = saves; return true;
+	case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY:	/* what a core has prepared; may be deleted at any time */
+		snprintf(cache_dir, sizeof(cache_dir), "%s/cache", games_dir); *(const char **)data = cache_dir; return true;
+	case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION: *(unsigned *)data = 1; return true;
+	case RETRO_ENVIRONMENT_SET_MESSAGE_EXT: {
+		const struct retro_message_ext *m = data;
+		if (m->type != RETRO_MESSAGE_TYPE_PROGRESS) fprintf(stderr, "%s\n", m->msg);
+		if (m->type == RETRO_MESSAGE_TYPE_PROGRESS) show_progress(m->msg, m->progress);
+		else if (m->level == RETRO_LOG_ERROR) snprintf(core_error, sizeof(core_error), "%s", m->msg);
+		return true;
+	}
 	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((struct retro_log_callback *)data)->log = core_log; return true;
 	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS: return true;
 	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: *(bool *)data = false; return true;
@@ -501,7 +527,7 @@ int main(int argc, char **argv)
 	size_t len = 0;
 
 	if (argc < 5) { fprintf(stderr, "usage: retropod-play GAMES_DIR CORE ROM TITLE [OPTION=VALUE ...]\n"); return 2; }
-	games_dir = argv[1]; rom = argv[3]; options = argv + 5; noptions = argc - 5;
+	games_dir = argv[1]; rom = argv[3]; game_title = argv[4]; options = argv + 5; noptions = argc - 5;
 	for (int i = 0; i < noptions; i++) if (!strncmp(options[i], "retropod_buttons=", 17)) translate_buttons(options[i] + 17);
 	settings_load(games_dir);
 	if (!display_open()) return 1;
@@ -523,7 +549,7 @@ int main(int argc, char **argv)
 	core.init();
 	game.path = rom;
 	if (!info.need_fullpath) { game.data = read_file(rom, &len); game.size = len; if (!game.data) leave("The game file cannot be read."); }
-	if (!core.load_game(&game)) leave("The emulator cannot open this game file.");
+	if (!core.load_game(&game)) leave(core_error[0] ? core_error : "The emulator cannot open this game file.");
 #ifndef HOST
 	release_reserve();
 #endif

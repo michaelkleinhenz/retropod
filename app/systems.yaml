@@ -26,3 +26,48 @@ systems:
     core: mednafen_pce_fast_libretro.so
     options:
       pce_fast_frameskip: auto
+
+  - type: GB
+    aliases: [GBC, Game Boy, Game Boy Color]
+    core: gambatte_libretro.so
+    options:
+      gambatte_gb_colorization: auto
+
+  - type: NES
+    aliases: [Famicom, FDS]
+    core: fceumm_libretro.so
+    options: {}
+
+  - type: SNES
+    aliases: [Super Nintendo, Super Famicom, SFC]
+    core: snes9x2005_libretro.so
+    options:
+      snes9x_2005_frameskip: auto
+
+  # The same with an older, faster emulator. Try it when a game stutters.
+  - type: SNES-LIGHT
+    core: snes9x2002_libretro.so
+    options:
+      snes9x2002_frameskip: auto
+
+  - type: SMS
+    aliases: [Master System, Mark III]
+    core: picodrive_libretro.so
+    buttons: {A: B, B: A}   # the core's B and A are buttons 1 and 2
+    options:
+      picodrive_frameskip: auto
+
+  - type: GG
+    aliases: [Game Gear, Gamegear]
+    core: picodrive_libretro.so
+    buttons: {A: B, B: A}
+    options:
+      picodrive_frameskip: auto
+
+  # Neo Geo games are arcade sets: zip files under their short names, not unpacked. They need
+  # neogeo.zip in the bios folder. The first start unpacks a game to the cache folder.
+  - type: NEOGEO
+    aliases: [Neo Geo, Neo-Geo, MVS, AES]
+    core: neogeo_libretro.so   # A, B, X, Y are the console's A, B, C, D
+    options:
+      neogeo_machine: arcade   # Select inserts a coin. console: the home machine, if its BIOS is there

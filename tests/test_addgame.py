@@ -185,6 +185,27 @@ class AddGame(unittest.TestCase):
         self.assertEqual([(g['type'], g['rom']) for g in self.games()[1:]], [('GENESIS', 'roms/Star Quest (Japan) [b1].md'), ('TG16', 'roms/whatever.pce')])
         self.assertEqual(self.games()[1]['title'], 'Star Quest & "Friends"')   # not the Japanese name
 
+    def test_all_kinds(self):
+        files = [self.file('Star Quest.' + e, b'\1' * 512 + e.encode() * 8192) for e in ('nes', 'sfc', 'smc', 'gb', 'gbc', 'sms', 'gg')]
+        r = self.run_tool(*files)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([g['type'] for g in self.games()[1:]], ['NES', 'SNES', 'SNES', 'GB', 'GBC', 'SMS', 'GG'])
+        self.assertEqual([q['systemeid'] for p, q in Server.seen if p == '/jeuInfos.php' and 'romnom' in q], ['3', '4', '4', '9', '10', '2', '21'])
+
+    def test_neogeo_stays_packed(self):
+        z, bios = os.path.join(self.src, 'starquest.zip'), self.file('neogeo.zip', b'PK bios')
+        with zipfile.ZipFile(z, 'w') as a:
+            for n in ('299-p1.p1', '299-s1.s1', '299-m1.m1', '299-v1.v1', '299-c1.c1', '299-c2.c2'):
+                a.writestr(n, n)
+        r = self.run_tool('--title', 'Star Quest', z)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.games()[1]['type'], self.games()[1]['rom']), ('NEOGEO', 'roms/starquest.zip'))
+        self.assertEqual(content(os.path.join(self.card, 'roms/starquest.zip')), content(z))
+        self.assertIn('BIOS', r.stdout)
+        self.assertEqual(self.run_tool(bios).returncode, 0)
+        self.assertEqual(content(os.path.join(self.card, 'bios/neogeo.zip')), b'PK bios')
+        self.assertEqual(len(self.games()), 2)
+
     def test_unknown(self):
         f = self.file('Nothing.gba', b'zzz')
         r = self.run_tool(f, self.file('Junk.gba', b'abc'), self.file('data.bin', b'abc'), self.file('text.txt', b''))
