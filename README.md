@@ -25,13 +25,15 @@ RetroPod asks for the four once, on its first start; "Set up buttons" in the set
 
 | | A | B | X | Y | L | R |
 |---|---|---|---|---|---|---|
-| Shelf | Play | | Details | | Back 5 | On 5 |
-| Details | Play | Back | Back | | Turn the box | Turn the box |
+| Shelf | Play | | Details | Favorite | Back 5 | On 5 |
+| Details | Play | Back | Back | Favorite | Turn the box | Turn the box |
 | GBA | A | B | A, rapid | B, rapid | L | R |
 | Genesis | A | B | | C | | C |
 | TG16 | I | II | | | | |
 
-On the shelf **Select** picks a surprise and **Menu** opens the settings. `buttons` in
+On the shelf **Up** switches between all games and your favorites, **Select** picks a
+surprise and **Menu** opens the settings. Favorites and the filter are kept on the card
+(`.retropod/favorites.txt`, one game file per line). `buttons` in
 `systems.yaml` changes the assignment for an emulator.
 
 ## The card

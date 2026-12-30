@@ -15,9 +15,11 @@ typedef struct {
 	double since_bg, since_box, since_logo;	/* when they appeared */
 } art_t;
 
-void art_open(const game_t *games, int count, const char *cache_dir, bool ring);
-/* Call once per frame: what to load first. keep: a background that must not be unloaded, or -1 */
-void art_focus(int sel, int keep);
+void art_open(const game_t *games, int count, const char *cache_dir);
+/* Which games stand on the shelf, in which order; ring: it goes round in circles */
+void art_shelf(const int *order, int n, bool ring);
+/* Call once per frame: what to load first. at: place on the shelf. keep: the game whose background that must not be unloaded, or -1 */
+void art_focus(int at, int keep);
 /* Pictures stay valid between art_lock() and art_unlock() */
 void art_lock(void);
 void art_unlock(void);

@@ -28,7 +28,9 @@ Buttons
   for them once. "Set up buttons" in the settings asks again.
 
   On the shelf  Left and Right browse, A plays, X shows the details,
-                L and R jump, Select picks a surprise, Menu has the settings
+                Y marks a favorite with a star, Up shows all games or only
+                the favorites, L and R jump, Select picks a surprise,
+                Menu has the settings
   In details    Up and Down scroll, L and R turn the box, B goes back
   In a game     Menu opens save states, scaling, volume and quit
 
@@ -41,4 +43,4 @@ Folders
   saves         saved games (.sav) and save states (.state1 to .state5),
                 named after the game file: mygame.gba.sav
   cores         optional: more emulators, see systems.yaml in the project
-  .retropod     settings, picture cache and log.txt for troubleshooting
+  .retropod     settings, favorites, picture cache and log.txt for troubleshooting

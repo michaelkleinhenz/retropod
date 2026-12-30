@@ -5,8 +5,9 @@
 #include "gfx.h"
 #include "menu.h"
 
-enum { CONTINUE, SAVE, LOAD, SCALING, SMOOTH, VOLUME, BRIGHTNESS, BUTTONS, QUIT };
-static const char *label[] = { "Continue", "Save state", "Load state", "Scaling", "Smoothing", "Volume", "Brightness", "Set up buttons", "Quit game" };
+enum { SHOW, CONTINUE, SAVE, LOAD, SCALING, SMOOTH, VOLUME, BRIGHTNESS, BUTTONS, QUIT };
+static const char *label[] = { "Show", "Continue", "Save state", "Load state", "Scaling", "Smoothing", "Volume", "Brightness", "Set up buttons", "Quit game" };
+static const char *show_name[] = { "All games", "Favorites" };
 static const char *scale_name[] = { "Fit", "Full screen", "Original" };
 #define ROW 24
 #define PANEL 196
@@ -31,13 +32,14 @@ bool menu_run(const menu_t *m)
 	char note[48] = "";
 
 	if (m->save) { items[n++] = CONTINUE; items[n++] = SAVE; items[n++] = LOAD; items[n++] = SCALING; items[n++] = SMOOTH; }
+	if (m->filter) items[n++] = SHOW;
 	items[n++] = VOLUME; items[n++] = BRIGHTNESS;
 	if (m->buttons) items[n++] = BUTTONS;
 	if (m->save) items[n++] = QUIT;
 	prepare(m);
 
 	for (;;) {
-		int it = items[sel], y0 = m->save ? 62 : 112;
+		int it = items[sel], y0 = m->save ? 62 : 100;
 		bool preview = it == SCALING || it == SMOOTH, slots = it == SAVE || it == LOAD;
 		double t = now();
 		float dt = clampf((float)(t - before), 0, 0.05f);
@@ -56,7 +58,7 @@ bool menu_run(const menu_t *m)
 		else if (dim > 0) gfx_fade(0, (int)(120 * dim * k));
 		for (y = 0; y < SCREEN_H && left > -PANEL; y++) memcpy(screen.px + y * SCREEN_W, glass + y * SCREEN_W - left, (PANEL + left) * 2);
 		shade(&screen, PANEL + left - 1, 0, 1, SCREEN_H, accent, 150);
-		text_wrap(&screen, FONT_TITLE, 19, left + 16, m->save ? 30 : 78, 18, PANEL - 28, 1, 0, C_TEXT, m->title);
+		text_wrap(&screen, FONT_TITLE, 19, left + 16, m->save ? 30 : 66, 18, PANEL - 28, 1, 0, C_TEXT, m->title);
 
 		float bend = 1 - fabsf(sel - bar) * 0.10f;	/* the marker stretches while it moves */
 		gfx_round(&screen, left + 8, (int)(y0 + bar * ROW + 0.5f) - 17, PANEL - 16, (int)(ROW * (2 - clampf(bend, 0.8f, 1))), 7, accent, 256);
@@ -73,6 +75,7 @@ bool menu_run(const menu_t *m)
 				gfx_round(&screen, vx + s * 14 - (here ? 2 : 0), y - 9 - (here ? 2 : 0), here ? 12 : 8, here ? 12 : 8, 6, ink, here ? 256 : 90);
 			}
 			if (row == SCALING) snprintf(v, sizeof(v), "%s", scale_name[settings.scaling]);
+			if (row == SHOW) snprintf(v, sizeof(v), "%s", show_name[settings.filter]);
 			if (row == SMOOTH) snprintf(v, sizeof(v), "%s", settings.smooth ? "On" : "Off");
 			if (row == VOLUME || row == BRIGHTNESS) {
 				int level = row == VOLUME ? settings.volume : settings.brightness;
@@ -104,12 +107,14 @@ bool menu_run(const menu_t *m)
 		if (dir) kick = dir;
 		if (dir) switch (it) {
 			case SAVE: case LOAD: slot = (slot + dir + SLOTS) % SLOTS; break;
+			case SHOW: settings.filter = (settings.filter + dir + SHOW_COUNT) % SHOW_COUNT; break;
 			case SCALING: settings.scaling = (settings.scaling + dir + SCALE_COUNT) % SCALE_COUNT; again = true; break;
 			case SMOOTH: settings.smooth = !settings.smooth; again = true; break;
 			case VOLUME: if (settings.volume + dir >= 0 && settings.volume + dir <= 10) settings.volume += dir; settings_apply(); break;
 			case BRIGHTNESS: if (settings.brightness + dir >= 1 && settings.brightness + dir <= 10) settings.brightness += dir; settings_apply(); break;
 		}
 		if (pressed & BTN(B_A)) {
+			if (it == SHOW) settings.filter = (settings.filter + 1) % SHOW_COUNT;
 			if (it == CONTINUE) leaving = true;
 			if (it == SAVE) { snprintf(note, sizeof(note), m->save(slot) ? "Saved" : "Could not save"); thumb_slot = -1; }
 			if (it == LOAD) { if (m->load(slot)) leaving = true; else snprintf(note, sizeof(note), filled ? "Could not load" : "Nothing saved"); }

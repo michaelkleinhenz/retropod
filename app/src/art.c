@@ -24,6 +24,7 @@ static const int near[KINDS] = { 8, 2, 1 }, far[KINDS] = { 12, 3, 2 };	/* load w
 static const game_t *games;
 static int count, focus = -1, kept = -1, warm;
 static bool ring;
+static const int *order; static int shelf;	/* games by place, number of places */
 static art_t *art;
 static char cache[512];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -349,16 +350,21 @@ static tex_t *load(int i, int kind, uint16_t *accent)
 }
 
 static tex_t **slot(int i, int kind) { return kind == BOX ? &art[i].box : kind == LOGO ? &art[i].logo : &art[i].bg; }
-static int distance(int i) { int d = abs(i - focus); return ring && count - d < d ? count - d : d; }
-static int at(int d) { int i = focus + d; if (ring) return ((i % count) + count) % count; return i < 0 || i >= count ? -1 : i; }
+static int at(int d)	/* the game d places from the middle */
+{
+	int i = focus + d;
+	if (ring) i = ((i % shelf) + shelf) % shelf;
+	return i < 0 || i >= shelf ? -1 : order[i];
+}
+static bool within(int game, int reach) { for (int d = -reach; d <= reach; d++) if (at(d) == game) return true; return false; }
 
 /* With the lock held: unloads what is far away and picks what to load next */
 static bool next_job(int *game, int *kind)
 {
 	static const struct { uint8_t kind, from, to; } order[] = { { BOX, 0, 0 }, { LOGO, 0, 0 }, { BG, 0, 0 }, { BOX, 1, 4 }, { LOGO, 1, 1 }, { BG, 1, 1 }, { BOX, 5, 8 }, { LOGO, 2, 2 } };
-	if (focus < 0) return false;
+	if (focus < 0 || !shelf) return false;
 	for (int i = 0; i < count; i++) for (int k = 0; k < KINDS; k++)
-		if (*slot(i, k) && distance(i) > far[k] && !(k == BG && i == kept)) { tex_free(*slot(i, k)); *slot(i, k) = 0; }
+		if (*slot(i, k) && !(k == BG && i == kept) && !within(i, far[k])) { tex_free(*slot(i, k)); *slot(i, k) = 0; }
 	for (unsigned o = 0; o < sizeof(order) / sizeof(order[0]); o++)
 		for (int d = order[o].from; d <= order[o].to && d <= near[order[o].kind]; d++)
 			for (int sign = 1; sign >= -1; sign -= 2) {
@@ -425,9 +431,9 @@ static void *loader(void *arg)
 }
 #endif
 
-void art_open(const game_t *g, int n, const char *cache_dir, bool r)
+void art_open(const game_t *g, int n, const char *cache_dir)
 {
-	games = g; count = n; ring = r;
+	games = g; count = n;
 	art = calloc(n, sizeof(*art));
 	for (int i = 0; i < n; i++) art[i].accent = RGB(150, 170, 200);
 	snprintf(cache, sizeof(cache), "%s", cache_dir);
@@ -437,6 +443,13 @@ void art_open(const game_t *g, int n, const char *cache_dir, bool r)
 	pthread_t t;
 	if (!pthread_create(&t, 0, loader, 0)) pthread_detach(t);
 #endif
+}
+
+void art_shelf(const int *o, int n, bool r)
+{
+	art_lock();
+	order = o; shelf = n; ring = r; focus = -1;
+	art_unlock();
 }
 
 void art_focus(int sel, int keep)

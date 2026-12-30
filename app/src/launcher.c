@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "art.h"
+#include "favorites.h"
 #include "library.h"
 #include "menu.h"
 #include "splash.h"
@@ -42,7 +43,8 @@
 
 static const char *dir;
 static game_t *games;
-static int count;
+static int total, count;	/* all games; those on the shelf */
+static int *shelf;		/* games by their place on it */
 static bool ring;		/* enough games to go round in circles */
 static char message[400];
 
@@ -51,6 +53,9 @@ static int target;		/* chosen game, not wrapped */
 static float pos, speed;	/* where the shelf is, and moves */
 static float details, showcase, intro, launch, note;	/* 0..1 */
 static bool details_open, showcase_on;
+static float dealt = 1; static int deal = 1;	/* the boxes sink away, are exchanged, and rise again */
+static double starred = -9; static bool star_on;	/* when the mark last changed */
+static char toast[60]; static double toast_until;
 static float spin, turn;	/* of the box in the details: animation, and by hand */
 static float scroll; static int scroll_to, scroll_max;
 static double t_now, since_settled, since_step;
@@ -61,7 +66,8 @@ static tex_t *pane; static int pane_game = -1, pane_top;
 static double moving; static int moving_frames;	/* for the log: how smoothly the shelf moves */
 
 static int wrap(int i) { return ((i % count) + count) % count; }
-static int chosen(void) { return wrap(target); }
+static int at(int i) { return shelf[wrap(i)]; }
+static int chosen(void) { return at(target); }
 
 static void governor(const char *v) { FILE *f = fopen(GOVERNOR, "w"); if (f) { fputs(v, f); fclose(f); } }
 static bool exists(const char *p) { struct stat st; return !stat(p, &st) && S_ISREG(st.st_mode); }
@@ -137,10 +143,53 @@ static const tex_t *back_of(int i)
 	return t;
 }
 
+/* Gold, with a dark rim; made once */
+static const tex_t *star(void)
+{
+	enum { S = 32, K = 4 };
+	static tex_t *t;
+	if (t || !(t = tex_new(S, S, true))) return t;
+	for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
+		int in = 0, rim = 0;
+		for (int j = 0; j < K; j++) for (int i = 0; i < K; i++) {
+			float px = x + (i + 0.5f) / K - S / 2.0f, py = y + (j + 0.5f) / K - S / 2.0f - 1;
+			float r = sqrtf(px * px + py * py), a = fmodf(atan2f(px, -py) + 2 * PI + PI / 5, 2 * PI / 5) - PI / 5;
+			/* distance of the edge between a point, at 1, and the notch next to it, at 0.5 */
+			float edge = 0.2939f / (cosf(a) * 0.2939f + sinf(fabsf(a)) * 0.5955f);
+			if (r < 12.4f * edge) in++;
+			if (r < 15.4f * edge + 0.6f) rim++;
+		}
+		int k = in * 256 / (K * K), i = y * S + x;
+		t->a[i] = rim * 235 / (K * K) > in * 255 / (K * K) ? rim * 235 / (K * K) : in * 255 / (K * K);
+		t->px[i] = colour_mix(RGB(40, 24, 8), colour_mix(RGB(255, 236, 120), RGB(255, 160, 24), y * 256 / S), k);
+	}
+	return t;
+}
+
+/* The mark on the upper corner of a box. It jumps up when it is set, and falls off when it is taken away. */
+static void draw_star(int g, const box_t *b, float near)
+{
+	bool now_changed = g == chosen() && t_now - starred < 0.7;
+	float t = (float)(t_now - starred), c = cosf(b->turn), size = 0.78f * b->scale, y = 0;
+	if (!games[g].favorite && !(now_changed && !star_on)) return;
+	if (c < 0.25f || b->bright < 6) return;
+	int alpha = b->bright * 8;
+	float x = b->x + b->front->w * b->scale * 0.5f * c - 4 * b->scale, top = b->bottom - b->front->h * b->scale + 5 * b->scale;
+	if (now_changed && star_on) {
+		size *= t < 0.22f ? 2.6f - 1.9f * ease_out(t / 0.22f) : 0.7f + 0.3f * ease_back((t - 0.22f) / 0.3f);
+		for (int i = 0; i < 9; i++) {	/* sparks */
+			float a = i * 2 * PI / 9 + 0.3f, r = ease_out(t / 0.6f) * (24 + i % 3 * 9);
+			gfx_sprite(&screen, star(), x + cosf(a) * r, top + sinf(a) * r + t * t * 30, 0.24f * (1 - t / 0.75f) + 0.05f, (int)(256 * clampf(1.2f - t * 2, 0, 1)));
+		}
+	} else if (now_changed) { y = t * t * 260 - t * 40; alpha = (int)(alpha * clampf(1 - t * 1.7f, 0, 1)); x += t * 22; }
+	if (near > 0.5f) alpha = alpha * 3 / 4;
+	gfx_sprite(&screen, star(), x, top + y, size, alpha);
+}
+
 static void draw_box(int i, float d)
 {
 	float ad = fabsf(d), sign = d < 0 ? -1 : 1, near = ad < 1 ? ad : 1;
-	int g = wrap(i);
+	int g = at(i);
 	const art_t *a = art_of(g);
 	if (!a->box) return;
 	float kd = ease_both(details), ks = ease_both(showcase), rise = ease_out((intro - 0.25f - ad * 0.07f) * 1.9f);
@@ -158,7 +207,7 @@ static void draw_box(int i, float d)
 		x = lerp(x, 69 + d * 340, kd); bottom = lerp(bottom, 116 + a->box->h * 0.51f, kd);
 		scale = lerp(scale, 1.02f, kd); angle = lerp(angle, near < 0.5f ? still : 0.30f, kd); light = lerp(light, 32 - near * 20, kd);
 	}
-	bottom += (1 - rise) * 170 + ks * 175;
+	bottom += (1 - rise) * 170 + ks * 175 + (1 - ease_both(clampf(dealt * 1.45f - ad * 0.09f, 0, 1))) * 170;
 	if (launch > 0) {
 		if (near < 0.5f) {
 			float e = ease_in(launch * 1.25f);
@@ -174,6 +223,7 @@ static void draw_box(int i, float d)
 	if (cosf(angle) < 0) b.back = back_of(g);
 	b.spine = colour_scale(a->accent, 62);
 	gfx_box(&b);
+	draw_star(g, &b, near);
 }
 
 static double pulse_now(void) { return sin(fmod(t_now * 1.3, 2 * PI)); }
@@ -184,17 +234,15 @@ static void draw_shelf(bool front)
 	int mid = (int)floorf(pos + 0.5f), reach = details >= 1 ? 0 : 5;
 	if (showcase >= 1) return;
 	if (front) { draw_box(mid, mid - pos); return; }
-	const art_t *a = art_of(wrap(mid));
+	const art_t *a = art_of(at(mid));
 	float d = fabsf(pos - mid), strength = (1 - d * 1.4f) * (1 - ease_both(showcase)) * clampf(intro * 2 - 1, 0, 1), kd = ease_both(details);
 	double pulse = pulse_now();
 	if (launch > 0) strength *= 1 - launch;
 	gfx_glow((int)lerp(160, 69, kd), (int)lerp(FLOOR - 52, 116, kd), 125, 95, a->accent, (int)(strength * (118 + 14 * pulse)) & ~7);
 	/* From the outside in: the chosen one covers its neighbours */
 	for (int r = reach; r >= 1; r--) for (int s = -1; s <= 1; s += 2) {
-		int i = mid + r * s;
-		if (!ring && (i < 0 || i >= count)) continue;
 		/* the one that is further away from the middle first */
-		int j = pos > mid ? i : mid - r * s;
+		int j = pos > mid ? mid + r * s : mid - r * s;
 		if (!ring && (j < 0 || j >= count)) continue;
 		draw_box(j, j - pos);
 	}
@@ -206,7 +254,7 @@ static void draw_logo(void)
 	int mid = (int)floorf(pos + 0.5f);
 	for (int i = mid - 1; i <= mid + 1; i++) {
 		if (!ring && (i < 0 || i >= count)) continue;
-		const art_t *a = art_of(wrap(i));
+		const art_t *a = art_of(at(i));
 		float d = i - pos, alpha = 1 - fabsf(d) * 2.1f;
 		if (alpha <= 0 || !a->logo) continue;
 		float kd = ease_both(details), ks = ease_both(showcase), kl = ease_both(launch * 1.5f), in = ease_back((intro - 0.35f) * 1.8f);
@@ -217,7 +265,7 @@ static void draw_logo(void)
 		x = lerp(x, 10 + w * big / 2, ks); y = lerp(y, 176, ks); scale = lerp(scale, big, ks);
 		x = lerp(x, 160, kl); y = lerp(y, 120, kl); scale = lerp(scale, 1.12f, kl);
 		if (intro < 1) { scale *= 1.5f - 0.5f * in; alpha *= clampf((intro - 0.35f) * 4, 0, 1); }
-		alpha *= fresh; scale *= 0.92f + 0.08f * fresh;
+		alpha *= fresh * clampf(dealt * 1.5f - 0.5f, 0, 1); scale *= 0.92f + 0.08f * fresh;
 		if (fabsf(scale - 1) < 0.004f) scale = 1;
 		gfx_sprite(&screen, a->logo, x, y, scale, (int)(alpha * 256));
 	}
@@ -243,26 +291,34 @@ static int hint(int x, int y, const char *key, const char *what, uint16_t accent
 static void draw_words(uint16_t accent)
 {
 	int mid = (int)floorf(pos + 0.5f);
-	const game_t *g = &games[wrap(mid)];
+	const game_t *g = &games[at(mid)];
 	float calm = 1 - fabsf(pos - mid) * 2.2f, base = clampf((intro - 0.6f) * 2.5f, 0, 1) * clampf(1 - launch * 4, 0, 1), kd = ease_both(details), ks = ease_both(showcase);
 	char s[260];
 	bool fast = fabsf(speed) > 7 && count > 12;	/* on the way through a long shelf */
-	int alpha = (int)(256 * base * (1 - kd) * (fast ? 1 : clampf(calm, 0, 1)));
+	int alpha = (int)(256 * base * dealt * (1 - kd) * (fast ? 1 : clampf(calm, 0, 1)));
 
 	if (fast) snprintf(s, sizeof(s), "%d / %d", wrap(mid) + 1, count); else by_line(g, s, sizeof(s));
 	text_alpha = alpha;
-	text_wrap(&screen, FONT_TEXT, (int)lerp(14, 15, ks), (int)lerp(12, 19, ks), (int)lerp(227, 224, ks), 14, (int)lerp(178, 290, ks), 1, 0, C_TEXT, s);
+	text_wrap(&screen, FONT_TEXT, (int)lerp(14, 15, ks), (int)lerp(12, 19, ks), (int)lerp(227, 224, ks), 14, (int)lerp(152, 290, ks), 1, 0, C_TEXT, s);
 	text_alpha = 256;
 	alpha = (int)(256 * base * (1 - ks));
-	if (kd < 0.5f) { int a = (int)(alpha * (1 - kd * 2)); hint(hint(198, 227, "A", "Play", accent, a), 227, "X", "Details", accent, a); }
-	else { int a = (int)(alpha * (kd * 2 - 1)); hint(hint(PANE_X, 227, "A", "Play", accent, a), 227, "B", "Back", accent, a); }
+	if (kd < 0.5f) { int a = (int)(alpha * (1 - kd * 2)); int x = hint(hint(hint(169, 227, "A", "Play", accent, a), 227, "X", "Details", accent, a), 227, "Y", "", accent, a); gfx_sprite(&screen, star(), x + 1, 222, 0.5f, a); }
+	else { int a = (int)(alpha * (kd * 2 - 1)); int x = hint(hint(hint(PANE_X, 227, "A", "Play", accent, a), 227, "B", "Back", accent, a), 227, "Y", "", accent, a); gfx_sprite(&screen, star(), x + 1, 222, 0.5f, a); }
+	/* A filter is on: a star in the corner; and a short word about what has just changed */
+	if (settings.filter == SHOW_FAVORITES && count < total) gfx_sprite(&screen, star(), 17, 17, 0.62f, (int)(alpha * (1 - kd)));
+	if (toast_until > t_now && launch <= 0) {
+		float left = (float)(toast_until - t_now), k = clampf(left / 0.25f, 0, 1) * clampf((1.6f - left) / 0.15f, 0, 1);
+		int w = text_width(FONT_BOLD, 15, toast) + 28;
+		gfx_round(&screen, 160 - w / 2, 190 - (int)(k * 8), w, 24, 12, RGB(20, 22, 32), (int)(230 * k));
+		text_alpha = (int)(256 * k); text(&screen, FONT_BOLD, 15, 160 - w / 2 + 14, 207 - (int)(k * 8), C_TEXT, toast); text_alpha = 256;
+	}
 	/* Where we are */
 	if (count > 1) {
 		int w = SCREEN_W / count < 14 ? 14 : SCREEN_W / count;
-		float at = ring ? fmodf(fmodf(pos, count) + count, count) : clampf(pos, 0, count - 1);
-		if (at > count - 1) at = (count - at) * (count - 1);	/* runs back while the ring closes */
+		float where = ring ? fmodf(fmodf(pos, count) + count, count) : clampf(pos, 0, count - 1);
+		if (where > count - 1) where = (count - where) * (count - 1);	/* runs back while the ring closes */
 		shade(&screen, 0, SCREEN_H - 3, SCREEN_W, 3, 0xffff, alpha * 22 >> 8);
-		shade(&screen, (int)(at / (count - 1) * (SCREEN_W - w)), SCREEN_H - 3, w, 3, accent, alpha);
+		shade(&screen, (int)(where / (count - 1) * (SCREEN_W - w)), SCREEN_H - 3, w, 3, accent, alpha);
 	}
 }
 
@@ -325,24 +381,60 @@ static void draw_message(void)
 	text_alpha = 256;
 }
 
+/* ---------------------------------------------------------------- which games */
+static void say(const char *s) { snprintf(toast, sizeof(toast), "%s", s); toast_until = t_now + 1.6; }
+
+static int favorites(void) { int n = 0; for (int i = 0; i < total; i++) n += games[i].favorite; return n; }
+
+/* Puts the games that settings.filter asks for on the shelf; the chosen one stays in the middle if it can */
+static void fill_shelf(int want)
+{
+	static int *room[2]; static int used;	/* the loader may still look at the old one */
+	bool all = settings.filter != SHOW_FAVORITES || !favorites();
+	int n = 0, best = 0;
+	if (!room[0]) { room[0] = calloc(total, sizeof(int)); room[1] = calloc(total, sizeof(int)); }
+	used = !used;
+	int *s = room[used];
+	for (int i = 0; i < total; i++) if (all || games[i].favorite) { if (i <= want) best = n; s[n++] = i; }
+	shelf = s; count = n; ring = n >= 7;
+	target = best; pos = target; speed = 0;
+	art_shelf(shelf, count, ring);
+}
+
+static void change_filter(void)
+{
+	if (settings.filter == SHOW_FAVORITES && !favorites()) {
+		settings.filter = SHOW_ALL;
+		snprintf(message, sizeof(message), "There are no favorites yet. Press Y to mark a game with a star.");
+		if (count == total) return;
+	} else say(settings.filter == SHOW_FAVORITES ? "Favorites" : "All games");
+	deal = 0;	/* step_deal() does the rest */
+}
+
+static void step_deal(float dt)
+{
+	dealt = approach(dealt, deal, dt / (deal ? 0.55f : 0.28f));
+	if (!deal && dealt <= 0) { fill_shelf(chosen()); deal = 1; }
+}
+
 /* ---------------------------------------------------------------- one frame */
 /* All that stands still while nobody presses a button. It is drawn once and then only copied. */
 static void draw_still(uint16_t accent)
 {
 	static uint16_t layer[SCREEN_W * SCREEN_H] __attribute__((aligned(32)));
-	static int have[5];
+	static int have[6];
 	static double moved;
 	int ax, ay;
-	bool calm = pos == target && speed == 0 && (details == 0 || details == 1) && (showcase == 0 || showcase == 1) && launch == 0 && intro == 1 && bg_mix == 1 && bg_game == chosen();
+	bool calm = pos == target && speed == 0 && (details == 0 || details == 1) && (showcase == 0 || showcase == 1) && launch == 0 && intro == 1 && dealt == 1 && t_now - starred > 0.8 && bg_mix == 1 && bg_game == chosen();
 	const art_t *a = art_of(chosen());
 	for (int i = -5; i <= 5 && calm; i++) {	/* pictures that are still coming up */
 		int g = target + i;
 		if (!ring && (g < 0 || g >= count)) continue;
-		if (!art_of(wrap(g))->box || t_now - art_of(wrap(g))->since_box < 0.3) calm = false;
+		if (!art_of(at(g))->box || t_now - art_of(at(g))->since_box < 0.3) calm = false;
 	}
 	if (!calm) moved = t_now;
 	bg_offset(&ax, &ay);
-	int want[5] = { bg_game, ax, ay, (int)(118 + 14 * pulse_now()) & ~7, details > 0 ? 1 : showcase > 0 ? 2 : 0 };
+	int want[6] = { bg_game, ax, ay, (int)(118 + 14 * pulse_now()) & ~7, details > 0 ? 1 : showcase > 0 ? 2 : 0, settings.filter };
 	if (calm && have[0] >= 0 && !memcmp(have, want, sizeof(have)) && a->bg) { memcpy(screen.px, layer, sizeof(layer)); return; }
 	draw_background(accent);
 	draw_shelf(false);
@@ -365,6 +457,7 @@ static void step(void)
 	details = approach(details, details_open, dt / 0.42f);
 	showcase = approach(showcase, showcase_on, dt / (showcase_on ? 0.9f : 0.3f));
 	intro = approach(intro, 1, dt / 1.0f);
+	step_deal(dt);
 	note = approach(note, *message != 0, dt / 0.16f);
 	if (spin > 0) spin = approach(spin, 0, dt / 0.8f);
 	scroll += (scroll_to - scroll) * clampf(dt * 14, 0, 1);
@@ -373,10 +466,10 @@ static void step(void)
 		if (by_hand != 0) turn += by_hand * dt * 3.6f;
 		else { float rest = roundf(turn / (2 * PI)) * 2 * PI; turn += (rest - turn) * clampf(dt * 4, 0, 1); }
 	} else turn = 0;
-	art_focus(chosen(), bg_game);
+	art_focus(wrap(target), bg_game);
 	art_lock();
 	bg_step(dt);
-	uint16_t accent = art_of(wrap((int)floorf(pos + 0.5f)))->accent;
+	uint16_t accent = art_of(at((int)floorf(pos + 0.5f)))->accent;
 	draw_still(accent);
 	draw_shelf(true);
 	draw_logo();
@@ -421,6 +514,7 @@ static void play(void)
 	/* Its last frame, the logo on black, stays on the screen until the game shows its first */
 	double start = now();
 	while (launch < 1) { launch = clampf((float)(now() - start) / 0.85f + 0.02f, 0, 1); step(); screen_show(); }
+	favorites_wait();
 	art_lock();
 	snprintf(accent, sizeof(accent), "%u", art_of(chosen())->accent);
 	setenv("RETROPOD_ACCENT", accent, 1);
@@ -503,17 +597,18 @@ static bool load_library(char *error, size_t n)
 	snprintf(file, sizeof(file), "%s/systems.yaml", dir);
 	systems_load(file);
 	systems_load(SYSTEMS);
-	count = library_load(dir, &games, error, n);
+	total = count = library_load(dir, &games, error, n);
 	if (count <= 0) return false;
-	ring = count >= 7;
+	int want = 0;
 	last = read_file(LAST, 0);
-	for (int i = 0; last && i < count; i++) if (!strcmp(last, games[i].rom)) target = i;
+	for (int i = 0; last && i < count; i++) if (!strcmp(last, games[i].rom)) want = i;
 	free(last);
-	pos = target;
+	favorites_load(dir, games, count);
 	snprintf(file, sizeof(file), "%s/.retropod/art", dir);
 	mkdir(file, 0755);
-	art_open(games, count, file, ring);
-	art_focus(chosen(), -1);
+	art_open(games, count, file);
+	fill_shelf(want);
+	art_focus(wrap(target), -1);
 	return true;
 }
 
@@ -561,6 +656,7 @@ int main(int argc, char **argv)
 			if (out < 1) splash_frame((float)(now() - start), clampf(out, 0.001f, 1), 0); else boot = false;
 		}
 		screen_show();
+		bool up_before = held & BTN(B_UP);	/* one change per press, however long it is held */
 		input_poll();
 		t_now = now();
 		if (!pressed) {
@@ -581,8 +677,14 @@ int main(int argc, char **argv)
 		seen = t_now;
 		if (showcase_on || asleep) { showcase_on = asleep = false; continue; }	/* the first button only wakes it up */
 		if (*message) { *message = 0; continue; }
+		if (deal != 1 || dealt < 0.5f) continue;	/* the shelf is being filled */
 		if (pressed & BTN(B_RIGHT)) go(1);
 		if (pressed & BTN(B_LEFT)) go(-1);
+		if (pressed & BTN(B_Y)) {
+			int g = chosen();
+			favorites_toggle(games, total, g);
+			star_on = games[g].favorite; starred = t_now;
+		}
 		if (details_open) {
 			if (pressed & BTN(B_DOWN) && scroll_to < scroll_max) scroll_to++;
 			if (pressed & BTN(B_UP) && scroll_to > 0) scroll_to--;
@@ -591,6 +693,11 @@ int main(int argc, char **argv)
 			if (pressed & BTN(B_R)) go(5);
 			if (pressed & BTN(B_L)) go(-5);
 			if (pressed & (BTN(B_X) | BTN(B_DOWN))) { details_open = true; spin = 1; pane_game = -1; }
+			if (pressed & BTN(B_UP) && !up_before) {
+				settings.filter = (settings.filter + 1) % SHOW_COUNT;
+				change_filter();
+				favorites_save_settings();
+			}
 			if (pressed & BTN(B_SELECT) && count > 2) {	/* surprise me */
 				int by = 1 + (unsigned)(t_now * 1e4) % (count - 1);
 				if (ring) go(by < 9 && count > 18 ? by + 9 : by); else go(wrap(target + by) - target);
@@ -599,8 +706,11 @@ int main(int argc, char **argv)
 		if (pressed & (BTN(B_A) | BTN(B_START))) play();
 		if (pressed & BTN(B_MENU)) {
 			art_lock(); uint16_t accent = art_of(chosen())->accent; art_unlock();
-			menu_t m = { .title = "Settings", .accent = accent, .buttons = learn_buttons };
+			menu_t m = { .title = "Settings", .accent = accent, .filter = true, .buttons = learn_buttons };
+			int before = settings.filter;
 			menu_run(&m);
+			t_now = now();
+			if (settings.filter != before) { change_filter(); favorites_save_settings(); }
 			seen = now();
 		}
 	}

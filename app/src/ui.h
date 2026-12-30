@@ -44,7 +44,8 @@ int text_wrap(canvas_t *c, int font, int size, int x, int y, int line_h, int max
 
 /* ---- settings kept on the card ---- */
 enum { SCALE_FIT, SCALE_FULL, SCALE_ORIGINAL, SCALE_COUNT };
-typedef struct { int scaling, smooth, volume, brightness; int face[4]; bool face_known; } settings_t;	/* face: codes of A, B, X, Y */
+enum { SHOW_ALL, SHOW_FAVORITES, SHOW_COUNT };
+typedef struct { int scaling, smooth, volume, brightness; int face[4]; bool face_known; int filter; } settings_t;	/* filter: which games the shelf shows; face: codes of A, B, X, Y */
 extern settings_t settings;
 void settings_load(const char *games_dir);
 void settings_save(void);

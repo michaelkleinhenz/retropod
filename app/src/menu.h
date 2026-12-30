@@ -9,6 +9,7 @@ typedef struct {
 	uint16_t accent;
 	/* Draws the picture behind the menu; 0: whatever is on the screen */
 	void (*render)(uint16_t *dst, int stride);
+	bool filter;					/* shelf only: offer settings.filter */
 	void (*buttons)(void);				/* shelf only: learn the buttons */
 	/* In-game only, otherwise 0 */
 	bool (*save)(int slot);

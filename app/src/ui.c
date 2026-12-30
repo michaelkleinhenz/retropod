@@ -371,7 +371,7 @@ bool write_file(const char *path, const void *data, size_t len)
 }
 
 /* KEY_LEFTCTRL, KEY_LEFTALT, KEY_SPACE, KEY_LEFTSHIFT: only a first guess, see face_known */
-settings_t settings = { SCALE_FIT, 1, 7, 6, { 29, 56, 57, 42 }, false };
+settings_t settings = { SCALE_FIT, 1, 7, 6, { 29, 56, 57, 42 }, false, SHOW_ALL };
 static char settings_path[512];
 
 static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -387,6 +387,7 @@ void settings_load(const char *games_dir)
 	if ((p = strstr(d, "smooth="))) settings.smooth = !!atoi(p + 7);
 	if ((p = strstr(d, "volume="))) settings.volume = clamp(atoi(p + 7), 0, 10);
 	if ((p = strstr(d, "brightness="))) settings.brightness = clamp(atoi(p + 11), 1, 10);
+	if ((p = strstr(d, "filter="))) settings.filter = clamp(atoi(p + 7), 0, SHOW_COUNT - 1);
 	int f[4], sum = 0;
 	if ((p = strstr(d, "buttons=")) && sscanf(p + 8, "%d,%d,%d,%d", &f[0], &f[1], &f[2], &f[3]) == 4) {
 		for (int i = 0; i < 4; i++) for (int k = 0; k < 4; k++) if (f[i] == face_codes[k]) sum |= 1 << k;
@@ -396,9 +397,9 @@ void settings_load(const char *games_dir)
 }
 void settings_save(void)
 {
-	char b[128];
-	int n = snprintf(b, sizeof(b), "scaling=%d\nsmooth=%d\nvolume=%d\nbrightness=%d\n",
-			 settings.scaling, settings.smooth, settings.volume, settings.brightness);
+	char b[200];
+	int n = snprintf(b, sizeof(b), "scaling=%d\nsmooth=%d\nvolume=%d\nbrightness=%d\nfilter=%d\n",
+			 settings.scaling, settings.smooth, settings.volume, settings.brightness, settings.filter);
 	if (settings.face_known) n += snprintf(b + n, sizeof(b) - n, "buttons=%d,%d,%d,%d\n", settings.face[0], settings.face[1], settings.face[2], settings.face[3]);
 	write_file(settings_path, b, n);
 }

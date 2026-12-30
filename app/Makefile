@@ -21,8 +21,8 @@ $(O)/fonts.c: fonts/BarlowSemiCondensed-Medium.ttf fonts/BarlowSemiCondensed-Sem
 	( for f in "text Medium" "bold SemiBold" "title ExtraBoldItalic"; do set -- $$f; echo "const unsigned char font_$$1[] = {"; \
 	  od -An -v -tu1 fonts/BarlowSemiCondensed-$$2.ttf | sed 's/  */,/g; s/^,//; s/$$/,/'; echo "};"; done ) > $@
 
-$(O)/retropod: src/launcher.c src/splash.c src/art.c src/library.c $(COMMON) $(wildcard src/*.h)
-	$(CC) $(CFLAGS) src/launcher.c src/splash.c src/art.c src/library.c $(YAML) $(COMMON) -o $@ $(LDFLAGS) -ldl -lpthread -lm
+$(O)/retropod: src/launcher.c src/splash.c src/art.c src/favorites.c src/library.c $(COMMON) $(wildcard src/*.h)
+	$(CC) $(CFLAGS) src/launcher.c src/splash.c src/art.c src/favorites.c src/library.c $(YAML) $(COMMON) -o $@ $(LDFLAGS) -ldl -lpthread -lm
 
 $(O)/retropod-play: src/player.c $(COMMON) $(wildcard src/*.h)
 	$(CC) $(CFLAGS) src/player.c $(COMMON) -o $@ $(LDFLAGS) -ldl -lpthread -lm
