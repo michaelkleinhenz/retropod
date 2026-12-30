@@ -1,7 +1,11 @@
 # RetroPod
 
 Custom firmware for the TrimUI Model S (PowKiddy A66) that puts the games first:
-one list of your games with logo, screenshot and box, whatever console they came from.
+one shelf with all your games, whatever console they came from.
+
+![Startup, shelf, details and showcase](docs/shelf.png)
+
+*The games in the picture are invented, see `tests/gallery.py`.*
 
 - Own system: mainline U-Boot and Linux 6.18, no stock binaries
 - Runs entirely from the SD card. The internal flash driver is left out, so stock
@@ -9,7 +13,25 @@ one list of your games with logo, screenshot and box, whatever console they came
 - GBA through [gpSP](https://github.com/libretro/gpsp), Genesis / Mega Drive through
   [PicoDrive](https://github.com/libretro/picodrive), TurboGrafx-16 / PC Engine through
   [Beetle PCE Fast](https://github.com/libretro/beetle-pce-fast-libretro); more can be added
+- The art of your games is the interface: the screenshot fills the screen, the boxes stand
+  on a shelf and can be turned around. Left alone for 25 seconds, it shows off your
+  games one by one; after four minutes it goes dark to save the battery
 - In every game, **Menu** opens save states, scaling, volume, brightness and quit
+
+## Buttons
+
+A is the lower button, B the right, X the left, Y the upper one, in the menus and in every game.
+
+| | A | B | X | Y | L | R |
+|---|---|---|---|---|---|---|
+| Shelf | Play | | Details | | Back 5 | On 5 |
+| Details | Play | Back | Back | | Turn the box | Turn the box |
+| GBA | A | B | A, rapid | B, rapid | L | R |
+| Genesis | A | B | | C | | C |
+| TG16 | I | II | | | | |
+
+On the shelf **Select** picks a surprise and **Menu** opens the settings. `buttons` in
+`systems.yaml` changes the assignment for an emulator.
 
 ## The card
 
@@ -33,7 +55,7 @@ games:
     year: 2026
     description: Steer a small ship through a night full of rocks.
     logo: art/starfall-logo.png
-    box: art/starfall-box.png
+    box: art/starfall-box.jpg
     screenshot: art/starfall-screen.png
     type: GBA
     rom: roms/starfall.gba
@@ -55,8 +77,8 @@ next to `addgame.py`. An installed `Skyscraper` is found as well. Without Skyscr
 script needs a developer login of your own (`devid` and `devpassword` in its
 settings file `~/.config/retropod/screenscraper.ini`).
 
-Your password stays on your computer. ScreenScraper's content is licensed CC BY-NC-SA: fine for your own card,
-not for sharing cards or images that contain it.
+Your password stays on your computer. ScreenScraper's content is licensed CC BY-NC-SA:
+fine for your own card, not for sharing cards or images that contain it.
 
 ## Adding an emulator
 
@@ -72,6 +94,7 @@ systems:
   - type: NES
     aliases: [Famicom]
     core: some_libretro.so
+    buttons: {A: A, B: B}   # only if the emulator names them differently
     options: {}
 ```
 
@@ -81,7 +104,7 @@ Built-in ones are in `app/systems.yaml`. Menu, save states and scaling come with
 
 | Folder | Content |
 |---|---|
-| `app/` | Launcher, player with in-game menu |
+| `app/` | Startup picture, shelf, player with in-game menu |
 | `board/trimui-model-s/` | Device tree, display driver, kernel and U-Boot settings, startup |
 | `demo/` | Starfall, a small free GBA game, and the files a new card starts with |
 | `docs/hardware.md` | Everything known about the hardware |
@@ -109,6 +132,7 @@ The result is `FOLDER/out/retropod.img`. To update a card, copy `zImage`,
 
 - Service shell over USB-C: `screen /dev/ttyACM0`
 - `.retropod/log.txt` on the `GAMES` partition, written when a game ends
+- The same file says how smoothly the shelf moves ("frames per second while moving")
 - Hold **Select** while switching on for the hardware tests
 
 ## Licences

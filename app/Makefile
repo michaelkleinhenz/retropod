@@ -5,7 +5,7 @@ CC = $(CROSS_COMPILE)gcc
 O ?= build
 CFLAGS += -O2 -Wall -Wextra -Wno-unused-function -I$(STB) -I$(LIBYAML)/include -I$(O) \
 	-DYAML_DECLARE_STATIC -DYAML_VERSION_STRING='"0.2.5"' -DYAML_VERSION_MAJOR=0 -DYAML_VERSION_MINOR=2 -DYAML_VERSION_PATCH=5
-COMMON = src/ui.c src/audio.c src/menu.c $(O)/fonts.c
+COMMON = src/ui.c src/gfx.c src/audio.c src/menu.c $(O)/fonts.c
 YAML = $(addprefix $(LIBYAML)/src/,api.c loader.c parser.c reader.c scanner.c)
 ifdef HOST
 CFLAGS += -DHOST -g
@@ -16,13 +16,13 @@ endif
 
 all: $(O)/retropod $(O)/retropod-play
 
-$(O)/fonts.c: fonts/BarlowSemiCondensed-Medium.ttf fonts/BarlowSemiCondensed-SemiBold.ttf
+$(O)/fonts.c: fonts/BarlowSemiCondensed-Medium.ttf fonts/BarlowSemiCondensed-SemiBold.ttf fonts/BarlowSemiCondensed-ExtraBoldItalic.ttf
 	mkdir -p $(O)
-	( for f in "text Medium" "bold SemiBold"; do set -- $$f; echo "const unsigned char font_$$1[] = {"; \
+	( for f in "text Medium" "bold SemiBold" "title ExtraBoldItalic"; do set -- $$f; echo "const unsigned char font_$$1[] = {"; \
 	  od -An -v -tu1 fonts/BarlowSemiCondensed-$$2.ttf | sed 's/  */,/g; s/^,//; s/$$/,/'; echo "};"; done ) > $@
 
-$(O)/retropod: src/launcher.c src/library.c $(COMMON) $(wildcard src/*.h)
-	$(CC) $(CFLAGS) src/launcher.c src/library.c $(YAML) $(COMMON) -o $@ $(LDFLAGS) -ldl -lm
+$(O)/retropod: src/launcher.c src/splash.c src/art.c src/library.c $(COMMON) $(wildcard src/*.h)
+	$(CC) $(CFLAGS) src/launcher.c src/splash.c src/art.c src/library.c $(YAML) $(COMMON) -o $@ $(LDFLAGS) -ldl -lpthread -lm
 
 $(O)/retropod-play: src/player.c $(COMMON) $(wildcard src/*.h)
 	$(CC) $(CFLAGS) src/player.c $(COMMON) -o $@ $(LDFLAGS) -ldl -lpthread -lm

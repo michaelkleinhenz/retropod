@@ -28,8 +28,8 @@ double now(void);
 
 /* ---- drawing into a canvas ---- */
 typedef struct { uint16_t *px; int stride, w, h; } canvas_t;
-typedef struct { int w, h; uint8_t *rgba; } image_t;
-enum { FONT_TEXT, FONT_BOLD };
+enum { FONT_TEXT, FONT_BOLD, FONT_TITLE };
+extern int text_alpha;	/* 0..256, for all text that follows */
 void fill(canvas_t *c, int x, int y, int w, int h, uint16_t color);
 void shade(canvas_t *c, int x, int y, int w, int h, uint16_t color, int alpha);	/* 0..256 */
 int text_width(int font, int size, const char *s);
@@ -38,10 +38,6 @@ int text(canvas_t *c, int font, int size, int x, int y, uint16_t color, const ch
  * A negative max_lines leaves the ellipsis out. Returns the number of all lines. */
 int text_wrap(canvas_t *c, int font, int size, int x, int y, int line_h, int max_w, int max_lines,
 	      int skip, uint16_t color, const char *s);
-void draw_image(canvas_t *c, const image_t *im, int x, int y, int alpha);
-/* Loads a picture scaled into w x h (cover: fill and crop). Results are cached in cache_dir. */
-image_t *image_load(const char *path, int w, int h, bool cover, const char *cache_dir);
-void image_free(image_t *im);
 
 /* ---- settings kept on the card ---- */
 enum { SCALE_FIT, SCALE_FULL, SCALE_ORIGINAL, SCALE_COUNT };

@@ -8,7 +8,7 @@ games:
       Steer a small ship through a night full of rocks and catch every star
       you can. Hold B to fly faster. The best score is kept on the card.
     logo: art/starfall-logo.png
-    box: art/starfall-box.png
+    box: art/starfall-box.jpg
     screenshot: art/starfall-screen.png
     type: GBA
     rom: roms/starfall.gba

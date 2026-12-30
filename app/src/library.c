@@ -94,7 +94,7 @@ void systems_load(const char *file)
 	yaml_node_t *l = get(&d, yaml_document_get_root_node(&d), "systems");
 	if (l && l->type == YAML_SEQUENCE_NODE)
 		for (yaml_node_item_t *i = l->data.sequence.items.start; i < l->data.sequence.items.top && nsystems < 64; i++) {
-			yaml_node_t *m = yaml_document_get_node(&d, *i), *a = get(&d, m, "aliases"), *o = get(&d, m, "options");
+			yaml_node_t *m = yaml_document_get_node(&d, *i), *a = get(&d, m, "aliases"), *o = get(&d, m, "options"), *b = get(&d, m, "buttons");
 			system_t *s = &systems[nsystems];
 			s->type = str(&d, m, "type"); s->core = str(&d, m, "core");
 			if (!*s->type || !*s->core) continue;
@@ -102,6 +102,14 @@ void systems_load(const char *file)
 			if (a && a->type == YAML_SEQUENCE_NODE)
 				for (yaml_node_item_t *k = a->data.sequence.items.start; k < a->data.sequence.items.top && s->naliases < 8; k++)
 					s->aliases[s->naliases++] = trimmed(yaml_document_get_node(&d, *k));
+			if (b && b->type == YAML_MAPPING_NODE) {	/* "retropod_buttons=A:Y,B:B", an option for the player itself */
+				char list[300] = "retropod_buttons=";
+				for (yaml_node_pair_t *p = b->data.mapping.pairs.start; p < b->data.mapping.pairs.top; p++) {
+					char *k = trimmed(yaml_document_get_node(&d, p->key)), *v = trimmed(yaml_document_get_node(&d, p->value));
+					size_t n = strlen(list); snprintf(list + n, sizeof(list) - n, "%s:%s,", k, v); free(k); free(v);
+				}
+				s->buttons = strdup(list);
+			}
 			if (o && o->type == YAML_MAPPING_NODE)
 				for (yaml_node_pair_t *p = o->data.mapping.pairs.start; p < o->data.mapping.pairs.top && s->noptions < 24; p++) {
 					char *k = trimmed(yaml_document_get_node(&d, p->key)), *v = trimmed(yaml_document_get_node(&d, p->value));

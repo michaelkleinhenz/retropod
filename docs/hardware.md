@@ -20,16 +20,17 @@ not yet confirmed.
 
 ## Buttons
 
-All active low with external pull-ups. Codes match stock and MinUI.
+All active low with external pull-ups. Codes match stock and MinUI, where
+A is the right button. RetroPod names them by position: A south, B east, X west, Y north.
 
 | Button | Pin | Code | Button | Pin | Code |
 |---|---|---|---|---|---|
-| Up | PA0 | UP | X | PD2 | LEFTSHIFT |
-| Down | PE2 | DOWN | Y | PD19 | LEFTALT |
+| Up | PA0 | UP | Y (north) | PD2 | LEFTSHIFT |
+| Down | PE2 | DOWN | X (west) | PD19 | LEFTALT |
 | Left | PE4 | LEFT | L | PD0 | TAB |
 | Right | PE8 | RIGHT | R | PD1 | BACKSPACE |
-| A | PD17 | SPACE | Start | PD13 | ENTER |
-| B | PD12 | LEFTCTRL | Select | PD14 | RIGHTCTRL |
+| B (east) | PD17 | SPACE | Start | PD13 | ENTER |
+| A (south) | PD12 | LEFTCTRL | Select | PD14 | RIGHTCTRL |
 | Menu | PE11 | ESC | | | |
 
 ## Display

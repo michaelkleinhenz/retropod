@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-#include "ui.h"
+#include "gfx.h"
 #include "audio.h"
 #ifndef HOST
 #include <linux/fb.h>
@@ -21,20 +21,17 @@
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_PNG
-#define STBI_ONLY_JPEG
-#define STBI_NO_HDR
-#define STBI_NO_LINEAR
-#include "stb_image.h"
-
+#ifdef HOST
+static int host_frames;
+double now(void) { return 1 + host_frames / 60.0; }	/* the same in every run */
+#else
 double now(void)
 {
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
+#endif
 
 /* ---------------------------------------------------------------- display */
 int display_stride;
@@ -60,7 +57,21 @@ static uint16_t host_px[SCREEN_W * SCREEN_H];
 static char *script; static int script_wait;
 bool display_open(void) { display_stride = SCREEN_W; return true; }
 uint16_t *display_back(void) { return host_px; }
-void display_flip(bool wait) { (void)wait; }
+void display_flip(bool wait)
+{
+	static FILE *film;	/* RETROPOD_FILM: every frame, RGB565, one after the other */
+	char *name = getenv("RETROPOD_FILM");
+	(void)wait;
+	host_frames++;
+	if (getenv("RETROPOD_TIMING")) {	/* microseconds since the last frame, for speed tests */
+		static struct timespec last; struct timespec t;
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		fprintf(stderr, "%d %ld\n", host_frames, (long)((t.tv_sec - last.tv_sec) * 1000000L + (t.tv_nsec - last.tv_nsec) / 1000));
+		last = t;
+	}
+	if (name && !film) film = fopen(name, "ab");
+	if (film) { fwrite(host_px, 2, SCREEN_W * SCREEN_H, film); fflush(film); }
+}
 void input_open(void) { char *s = getenv("RETROPOD_SCRIPT"); script = s ? strdup(s) : 0; }
 static void host_shot(const char *path)
 {
@@ -92,7 +103,7 @@ void input_poll(void)
 	else for (int i = 0; i < B_COUNT; i++) if (!strcmp(n[i], t)) held = pressed = BTN(i);
 	setenv("RETROPOD_SCRIPT", script, 1);
 }
-bool input_idle(int ms) { (void)ms; input_poll(); return !pressed; }
+bool input_idle(int ms) { (void)ms; host_frames++; input_poll(); return !pressed; }
 #else
 static int fb = -1, buffers, cur, fb_h;
 static uint16_t *fb_mem;
@@ -135,6 +146,7 @@ void display_flip(bool wait)
 /* ---------------------------------------------------------------- buttons */
 static int kbd = -1;
 static double repeat_at;
+static int repeats;
 #define DIRECTIONS (BTN(B_UP) | BTN(B_DOWN) | BTN(B_LEFT) | BTN(B_RIGHT) | BTN(B_L) | BTN(B_R))
 
 void input_open(void) { kbd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK | O_CLOEXEC); }
@@ -142,7 +154,8 @@ void input_open(void) { kbd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK | 
 static int button(int code)
 {
 	static const struct { int code, btn; } map[] = {
-		{ KEY_SPACE, B_A }, { KEY_LEFTCTRL, B_B }, { KEY_LEFTSHIFT, B_X }, { KEY_LEFTALT, B_Y },
+		/* south, east, west, north */
+		{ KEY_LEFTCTRL, B_A }, { KEY_SPACE, B_B }, { KEY_LEFTALT, B_X }, { KEY_LEFTSHIFT, B_Y },
 		{ KEY_TAB, B_L }, { KEY_BACKSPACE, B_R }, { KEY_RIGHTCTRL, B_SELECT }, { KEY_ENTER, B_START },
 		{ KEY_ESC, B_MENU }, { KEY_UP, B_UP }, { KEY_DOWN, B_DOWN }, { KEY_LEFT, B_LEFT }, { KEY_RIGHT, B_RIGHT },
 	};
@@ -157,12 +170,12 @@ void input_poll(void)
 	while (kbd >= 0 && read(kbd, &ev, sizeof(ev)) == sizeof(ev)) {
 		int b = ev.type == EV_KEY && ev.value != 2 ? button(ev.code) : -1;
 		if (b < 0) continue;
-		if (ev.value) { held |= BTN(b); pressed |= BTN(b); repeat_at = now() + 0.35; }
+		if (ev.value) { held |= BTN(b); pressed |= BTN(b); repeat_at = now() + 0.35; repeats = 0; }
 		else held &= ~BTN(b);
 	}
 	if (!pressed && (held & DIRECTIONS) && now() >= repeat_at) {
 		pressed = held & DIRECTIONS;
-		repeat_at = now() + 0.09;
+		repeat_at = now() + (++repeats > 14 ? 0.05 : 0.09);	/* long lists: faster after a while */
 	}
 }
 
@@ -180,12 +193,14 @@ bool input_idle(int ms)
 static inline uint16_t mix(uint16_t a, uint16_t b, int t)	/* t 0..256 of b */
 {
 	uint32_t x = (a | (uint32_t)a << 16) & 0x07e0f81f, y = (b | (uint32_t)b << 16) & 0x07e0f81f;
-	x = (x + (((y - x) * (t >> 3)) >> 5)) & 0x07e0f81f;
+	t >>= 3;
+	x = ((x * (32 - t) + y * t) >> 5) & 0x07e0f81f;
 	return x | x >> 16;
 }
 
 void shade(canvas_t *c, int x, int y, int w, int h, uint16_t color, int alpha)
 {
+	if (alpha < 8) return;
 	if (x < 0) { w += x; x = 0; }
 	if (y < 0) { h += y; y = 0; }
 	if (x + w > c->w) w = c->w - x;
@@ -193,15 +208,16 @@ void shade(canvas_t *c, int x, int y, int w, int h, uint16_t color, int alpha)
 	for (int j = 0; j < h; j++) {
 		uint16_t *p = c->px + (y + j) * c->stride + x;
 		if (alpha >= 256) for (int i = 0; i < w; i++) p[i] = color;
-		else for (int i = 0; i < w; i++) p[i] = mix(p[i], color, alpha);
+		else if (w > 0) gfx_span(p, w, color, alpha >> 3);
 	}
 }
 void fill(canvas_t *c, int x, int y, int w, int h, uint16_t color) { shade(c, x, y, w, h, color, 256); }
 
-extern const unsigned char font_text[], font_bold[];
+extern const unsigned char font_text[], font_bold[], font_title[];
+int text_alpha = 256;
 typedef struct glyph { int key, w, h, ox, oy, adv; unsigned char *a; struct glyph *next; } glyph_t;
 static glyph_t *glyphs[256];
-static stbtt_fontinfo fonts[2];
+static stbtt_fontinfo fonts[3];
 
 static int utf8(const char **s)
 {
@@ -221,6 +237,7 @@ static glyph_t *glyph(int font, int size, int cp)
 	if (!fonts[0].data) {
 		stbtt_InitFont(&fonts[0], font_text, 0);
 		stbtt_InitFont(&fonts[1], font_bold, 0);
+		stbtt_InitFont(&fonts[2], font_title, 0);
 	}
 	stbtt_fontinfo *f = &fonts[font];
 	float sc = stbtt_ScaleForMappingEmToPixels(f, size);
@@ -255,7 +272,10 @@ static int text_n(canvas_t *c, int font, int size, int x, int y, uint16_t color,
 			uint16_t *p = c->px + (gy + j) * c->stride;
 			for (int i = 0; i < g->w; i++) {
 				int a = g->a[j * g->w + i];
-				if (a && gx + i >= 0 && gx + i < c->w) p[gx + i] = mix(p[gx + i], color, a + (a >> 7));
+				if (!a || gx + i < 0 || gx + i >= c->w) continue;
+				a += a >> 7;
+				if (text_alpha < 256) a = a * text_alpha >> 8;
+				p[gx + i] = a >= 252 ? color : mix(p[gx + i], color, a + 4);
 			}
 		}
 		fx += g->adv;
@@ -310,98 +330,6 @@ int text_wrap(canvas_t *c, int font, int size, int x, int y, int line_h, int max
 		s = next;
 	}
 	return line;
-}
-
-/* ---------------------------------------------------------------- pictures */
-void image_free(image_t *im) { if (im) { free(im->rgba); free(im); } }
-
-void draw_image(canvas_t *c, const image_t *im, int x, int y, int alpha)
-{
-	for (int j = 0; j < im->h; j++) {
-		if (y + j < 0 || y + j >= c->h) continue;
-		uint16_t *p = c->px + (y + j) * c->stride + x;
-		const uint8_t *s = im->rgba + j * im->w * 4;
-		for (int i = 0; i < im->w; i++, s += 4) {
-			int a = (s[3] + (s[3] >> 7)) * alpha >> 8;
-			if (a && x + i >= 0 && x + i < c->w) p[i] = a >= 256 ? RGB(s[0], s[1], s[2]) : mix(p[i], RGB(s[0], s[1], s[2]), a);
-		}
-	}
-}
-
-/* Area average with premultiplied alpha */
-static image_t *resample(const uint8_t *src, int sw, int sh, int cx, int cy, int cw, int ch, int w, int h)
-{
-	image_t *im = malloc(sizeof(*im));
-	im->w = w; im->h = h; im->rgba = malloc(w * h * 4);
-	for (int y = 0; y < h; y++) {
-		int y0 = cy + (long)y * ch / h, y1 = cy + (long)(y + 1) * ch / h;
-		if (y1 <= y0) y1 = y0 + 1;
-		if (y1 > sh) y1 = sh;
-		for (int x = 0; x < w; x++) {
-			int x0 = cx + (long)x * cw / w, x1 = cx + (long)(x + 1) * cw / w;
-			unsigned r = 0, g = 0, b = 0, a = 0, n = 0;
-			if (x1 <= x0) x1 = x0 + 1;
-			if (x1 > sw) x1 = sw;
-			for (int j = y0; j < y1; j++)
-				for (int i = x0; i < x1; i++, n++) {
-					const uint8_t *s = src + (j * sw + i) * 4;
-					r += s[0] * s[3]; g += s[1] * s[3]; b += s[2] * s[3]; a += s[3];
-				}
-			uint8_t *d = im->rgba + (y * w + x) * 4;
-			d[0] = a ? r / a : 0; d[1] = a ? g / a : 0; d[2] = a ? b / a : 0;
-			d[3] = n ? a / n : 0;
-		}
-	}
-	return im;
-}
-
-image_t *image_load(const char *path, int w, int h, bool cover, const char *cache_dir)
-{
-	struct stat st;
-	char cache[512] = "";
-	image_t *im;
-	int sw, sh, n;
-
-	if (!path || !*path || stat(path, &st)) return 0;
-	if (cache_dir) {
-		uint32_t hash = 2166136261u;
-		char key[640];
-		snprintf(key, sizeof(key), "%s|%ld|%ld|%d|%d|%d", path, (long)st.st_size, (long)st.st_mtime, w, h, cover);
-		for (char *p = key; *p; p++) hash = (hash ^ (uint8_t)*p) * 16777619u;
-		snprintf(cache, sizeof(cache), "%s/%08x.img", cache_dir, hash);
-		size_t len; int32_t *d = read_file(cache, &len);
-		if (d && len >= 8 && d[0] > 0 && d[1] > 0 && d[0] <= w && d[1] <= h && len == 8 + (size_t)d[0] * d[1] * 4) {
-			im = malloc(sizeof(*im));
-			im->w = d[0]; im->h = d[1]; im->rgba = malloc(len - 8);
-			memcpy(im->rgba, d + 2, len - 8);
-			free(d);
-			return im;
-		}
-		free(d);
-	}
-	/* 64 MB of RAM: refuse pictures that would not fit */
-	if (!stbi_info(path, &sw, &sh, &n) || (long)sw * sh > 4000000) { fprintf(stderr, "picture not usable: %s\n", path); return 0; }
-	uint8_t *src = stbi_load(path, &sw, &sh, &n, 4);
-	if (!src) { fprintf(stderr, "%s: %s\n", path, stbi_failure_reason()); return 0; }
-	if (cover) {
-		int cw = sw, ch = (long)sw * h / w;
-		if (ch > sh) { ch = sh; cw = (long)sh * w / h; }
-		im = resample(src, sw, sh, (sw - cw) / 2, (sh - ch) / 2, cw, ch, w, h);
-	} else {
-		int dw = w, dh = (long)sh * w / sw;
-		if (dh > h) { dh = h; dw = (long)sw * h / sh; }
-		im = resample(src, sw, sh, 0, 0, sw, sh, dw ? dw : 1, dh ? dh : 1);
-	}
-	stbi_image_free(src);
-	if (cache_dir) {
-		size_t len = 8 + im->w * im->h * 4;
-		int32_t *d = malloc(len);
-		d[0] = im->w; d[1] = im->h; memcpy(d + 2, im->rgba, len - 8);
-		FILE *f = fopen(cache, "wb");
-		if (f) { fwrite(d, 1, len, f); fclose(f); }
-		free(d);
-	}
-	return im;
 }
 
 /* ---------------------------------------------------------------- files and settings */

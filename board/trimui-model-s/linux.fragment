@@ -37,8 +37,9 @@ CONFIG_FB=y
 CONFIG_FB_TRIMUI=y
 CONFIG_FB_DEVICE=y
 CONFIG_VT=y
-CONFIG_FRAMEBUFFER_CONSOLE=y
-CONFIG_LOGO=y
+# The screen belongs to the launcher from its first frame on: no text, no penguin
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
+# CONFIG_LOGO is not set
 CONFIG_SOUND=y
 CONFIG_SND=y
 CONFIG_SND_SOC=y

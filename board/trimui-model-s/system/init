@@ -8,7 +8,14 @@ mount -t devtmpfs dev /dev
 mount -t debugfs none /sys/kernel/debug
 mount -t configfs none /sys/kernel/config
 LOG=/tmp/retropod.log
-say() { echo "$*"; echo "$*" >/dev/tty1; echo "$*" >>$LOG; }
+GAMES=/games
+# Shown by the startup picture, and in the log
+say() { echo "$*" >>$LOG; echo "$*" >/tmp/retropod.status; }
+
+# Select held at startup: the hardware tests. Otherwise the startup picture, at once:
+# it runs while everything below gets ready, then turns into the shelf.
+TEST=; UI=
+if fbtest --select-held; then TEST=1; else retropod --boot $GAMES >/dev/null 2>>$LOG & UI=$!; fi
 
 # Service shell over USB-C: screen /dev/ttyACM0
 G=/sys/kernel/config/usb_gadget/g1
@@ -35,21 +42,19 @@ i=0
 while [ ! -b ${P}1 ] && [ $i -lt 20 ]; do usleep 100000; i=$((i + 1)); done
 echo "CARD=$CARD P=$P" >/tmp/card
 
-# Select held at startup: the hardware tests
-if fbtest --select-held; then
+if [ -n "$TEST" ]; then
 	(sleep 5; savelog) >/dev/null 2>&1 &
 	exec fbtest
 fi
 
-GAMES=/games
 OPT=utf8,flush,noatime,iocharset=iso8859-1
 mount_games() { mount -t vfat -o $OPT ${P}2 $GAMES 2>>$LOG; }
 # Must run before anything is mounted: it may change the partition table
 gamespart $CARD >>$LOG 2>&1
 if [ $? = 2 ]; then
 	say "First start: preparing the card for your games ..."
-	sleep 1
 	mkfs.vfat -n GAMES ${P}2 >>$LOG 2>&1 && mount_games && cp -r /share/starter/* $GAMES/ && sync
+	rm -f /tmp/retropod.status
 fi
 # The system partition holds kernel and emulators
 mount -t vfat -o ro ${P}1 /system 2>>$LOG
@@ -57,9 +62,11 @@ mountpoint -q $GAMES || mount_games || say "The GAMES partition cannot be read."
 
 uname -r >>$LOG
 dmesg | grep -iE "error|fail|warn" >>$LOG
+: >/tmp/retropod.ready
+wait $UI
 while :; do
-	retropod $GAMES >/dev/null 2>>$LOG
 	echo "ended with status $?" >>$LOG
 	mkdir -p $GAMES/.retropod && cp $LOG $GAMES/.retropod/log.txt
 	sleep 1
+	retropod $GAMES >/dev/null 2>>$LOG
 done

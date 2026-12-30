@@ -6,7 +6,9 @@
 #define SLOTS 5
 typedef struct {
 	const char *title;
-	void (*render)(uint16_t *dst, int stride);	/* draws the picture behind the menu */
+	uint16_t accent;
+	/* Draws the picture behind the menu; 0: whatever is on the screen */
+	void (*render)(uint16_t *dst, int stride);
 	/* In-game only, otherwise 0 */
 	bool (*save)(int slot);
 	bool (*load)(int slot);

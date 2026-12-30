@@ -215,12 +215,32 @@ static void audio_one(int16_t l, int16_t r)
 	buf[n++] = l; buf[n++] = r;
 	if (n == 512) { audio_batch(buf, 256); n = 0; }
 }
+/* Buttons carry the same numbers and names as in libretro, unless systems.yaml translates them */
+static uint8_t translate[B_MENU] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+static int button_named(const char *s, size_t n)
+{
+	static const char *names[B_MENU] = { "B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R" };
+	for (int i = 0; i < B_MENU; i++) if (strlen(names[i]) == n && !strncasecmp(names[i], s, n)) return i;
+	return -1;
+}
+static void translate_buttons(const char *s)	/* "A:Y,B:B," */
+{
+	while (*s) {
+		size_t a = strcspn(s, ":"), b = s[a] ? strcspn(s + a + 1, ",") : 0;
+		int from = button_named(s, a), to = b ? button_named(s + a + 1, b) : -1;
+		if (from < 0 || to < 0) fprintf(stderr, "buttons in systems.yaml: unknown name in \"%.*s\"\n", (int)(a + b + 1), s);
+		else translate[from] = to;
+		s += a + (s[a] != 0) + b;
+		while (*s == ',') s++;
+	}
+}
 static void poll_buttons(void) {}
 static int16_t button_state(unsigned port, unsigned device, unsigned index, unsigned id)
 {
 	(void)index;
 	if (port || device != RETRO_DEVICE_JOYPAD) return 0;
-	unsigned pad = held & (BTN(B_MENU) - 1);	/* same bit order as libretro */
+	unsigned pad = 0;
+	for (int i = 0; i < B_MENU; i++) if (held & BTN(i)) pad |= 1u << translate[i];
 	return id == RETRO_DEVICE_ID_JOYPAD_MASK ? pad : id < 16 ? pad >> id & 1 : 0;
 }
 
@@ -405,6 +425,7 @@ int main(int argc, char **argv)
 
 	if (argc < 5) { fprintf(stderr, "usage: retropod-play GAMES_DIR CORE ROM TITLE [OPTION=VALUE ...]\n"); return 2; }
 	games_dir = argv[1]; rom = argv[3]; options = argv + 5; noptions = argc - 5;
+	for (int i = 0; i < noptions; i++) if (!strncmp(options[i], "retropod_buttons=", 17)) translate_buttons(options[i] + 17);
 	settings_load(games_dir);
 	if (!display_open()) return 1;
 	input_open();
@@ -437,7 +458,8 @@ int main(int argc, char **argv)
 	settings_apply();
 	display_refresh((int)(av.timing.fps * 1000 + 0.5));
 
-	menu_t menu = { argv[4], render_frame, state_save, state_load, state_thumb };
+	const char *accent = getenv("RETROPOD_ACCENT");
+	menu_t menu = { argv[4], accent ? atoi(accent) : 0, render_frame, state_save, state_load, state_thumb };
 	double next = now(), second = next + 1, stats = next + 10; int frames = 0, low = 0;
 	for (;;) {
 		input_poll();

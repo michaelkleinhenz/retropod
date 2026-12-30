@@ -1,24 +1,22 @@
 /*
- * The game list. GPL-2.0-or-later
- * retropod GAMES_DIR: shows games.yaml and replaces itself with the player when a game starts.
+ * The game shelf. GPL-2.0-or-later
+ * retropod [--boot] GAMES_DIR: shows games.yaml and replaces itself with the player when a game
+ * starts. With --boot it shows the startup picture first, until /tmp/retropod.ready exists.
+ *
+ * One scene, drawn anew for every frame from a handful of numbers that glide to their goals:
+ * where the shelf stands, how far the details are open, how far the showcase, and so on.
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "art.h"
 #include "library.h"
 #include "menu.h"
-#include "ui.h"
+#include "splash.h"
 
-#define LIST_W 120
-#define ROW 44
-#define LOGO_W 96
-#define LOGO_H 34
-#define SHOT_W (SCREEN_W - LIST_W)
-#define SHOT_H 133
-#define BOX_W 66
-#define BOX_H 84
 #ifdef HOST
 #define CORES "cores"
 #define SYSTEMS "systems.yaml"
@@ -30,168 +28,383 @@
 #endif
 #define LAST "/tmp/retropod.last"
 #define ERROR "/tmp/retropod.error"
+#define READY "/tmp/retropod.ready"
+#define STATUS "/tmp/retropod.status"
+#define GOVERNOR "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"
 
-typedef struct { image_t *logo; bool logo_tried; } row_t;
-typedef struct { int game; image_t *box, *shot; uint16_t accent; } art_t;
+#define FLOOR 187		/* where the boxes stand */
+#define SHOWCASE_AFTER 25	/* seconds without a button */
+#define SHOWCASE_EACH 9
+#define SLEEP_AFTER 240
+#define PANE_X 136		/* details: the text on the right */
+#define PANE_W 174
+#define PI 3.14159265f
 
 static const char *dir;
-static char cache[512];
 static game_t *games;
-static row_t *rows;
-static int count, sel;
-static art_t art = { -1, 0, 0, 0 };
+static int count;
+static bool ring;		/* enough games to go round in circles */
 static char message[400];
 
-/* A lively colour from the box or screenshot, for the selection marker */
-static uint16_t accent_of(const image_t *im)
+/* The scene */
+static int target;		/* chosen game, not wrapped */
+static float pos, speed;	/* where the shelf is, and moves */
+static float details, showcase, intro, launch, note;	/* 0..1 */
+static bool details_open, showcase_on;
+static float spin, turn;	/* of the box in the details: animation, and by hand */
+static float scroll; static int scroll_to, scroll_max;
+static double t_now, since_settled, since_step;
+static tex_t *bg_old;		/* the background that is fading out */
+static int bg_game = -1, bg_from = 1; static float bg_mix = 1; static int bg_ax, bg_ay;
+static tex_t *pane; static int pane_game = -1, pane_top;
+
+static double moving; static int moving_frames;	/* for the log: how smoothly the shelf moves */
+
+static int wrap(int i) { return ((i % count) + count) % count; }
+static int chosen(void) { return wrap(target); }
+
+static void governor(const char *v) { FILE *f = fopen(GOVERNOR, "w"); if (f) { fputs(v, f); fclose(f); } }
+static bool exists(const char *p) { struct stat st; return !stat(p, &st) && S_ISREG(st.st_mode); }
+
+/* ---------------------------------------------------------------- background */
+static void bg_offset(int *ax, int *ay)
 {
-	long r = 0, g = 0, b = 0, n = 1;
-	for (int i = 0; im && i < im->w * im->h; i += 3) {
-		const uint8_t *p = im->rgba + i * 4;
-		int hi = p[0] > p[1] ? p[0] : p[1], lo = p[0] < p[1] ? p[0] : p[1];
-		if (p[2] > hi) hi = p[2];
-		if (p[2] < lo) lo = p[2];
-		int w = p[3] ? (hi - lo) * (hi - lo) >> 8 : 0;
-		r += p[0] * w; g += p[1] * w; b += p[2] * w; n += w;
+	float wide = 1 + showcase, t = (float)fmod(t_now, 6283.185);
+	*ax = (int)(32 + 7 * wide * sinf(t * 0.21f) + bg_from * (1 - ease_out(bg_mix)) * 17);
+	*ay = (int)(8 + 3.8f * wide * sinf(t * 0.29f + 1));
+}
+
+static void bg_step(float dt)
+{
+	int want = chosen();
+	const tex_t *t = art_of(want)->bg;
+	bg_mix = approach(bg_mix, 1, dt / (showcase_on ? 1.2f : 0.36f));
+	if (want == bg_game || !t || fabsf(pos - target) > 0.8f) return;
+	/* Keep a copy of what is visible now; the fade goes from there to the new one */
+	const tex_t *now_shown = bg_game >= 0 ? art_of(bg_game)->bg : 0;
+	bool half = bg_mix < 1 && now_shown;
+	if (!bg_old) bg_old = tex_new(BG_W, BG_H, false);
+	if (now_shown && bg_old) {
+		int k = (int)(bg_mix * 256);
+		if (!half) memcpy(bg_old->px, now_shown->px, BG_W * BG_H * 2);
+		else for (int i = 0; i < BG_W * BG_H; i++) bg_old->px[i] = colour_mix(bg_old->px[i], now_shown->px[i], k);
+		bg_offset(&bg_ax, &bg_ay);
 	}
-	if (n < 2000) return RGB(255, 176, 46);
-	r /= n; g /= n; b /= n;
-	long hi = r > g ? r : g; if (b > hi) hi = b;
-	if (hi < 1) hi = 1;
-	return RGB(r * 240 / hi, g * 240 / hi, b * 240 / hi);
+	bg_game = want; bg_mix = now_shown ? 0 : 1;
 }
 
-static void art_drop(void) { image_free(art.box); image_free(art.shot); art = (art_t){ -1, 0, 0, RGB(255, 176, 46) }; }
-
-static void art_load(int i)
+static void draw_background(uint16_t accent)
 {
-	if (art.game == i) return;
-	art_drop();
-	art.game = i;
-	art.shot = image_load(games[i].screenshot, SHOT_W, SHOT_H, true, cache);
-	art.box = image_load(games[i].box, BOX_W, BOX_H, false, cache);
-	art.accent = accent_of(art.box ? art.box : art.shot);
+	static uint8_t dark[SCREEN_H];
+	float black = clampf(1 - intro * 1.3f, 0, 1), d = ease_both(details), s = ease_both(showcase), l = ease_both(launch * 1.35f);
+	for (int y = 0; y < SCREEN_H; y++) {
+		float shelf = y < 56 ? 50 - y * 0.16f : y < 190 ? 41 + (y - 56) * 0.59f : 120;
+		float text = 101 + (y > 170 ? (y - 170) * 0.2f : 0), show = y < 130 ? 10 : 10 + (y - 130) * 0.9f;
+		float v = lerp(lerp(shelf, text, d), show, s);
+		v = lerp(v, 128, l > black ? l : black);
+		dark[y] = (uint8_t)clampf(v, 0, 128);
+	}
+	uint16_t floor = colour_scale(accent, launch > 0 || intro < 1 ? 0 : 7);
+	const tex_t *t = bg_game >= 0 ? art_of(bg_game)->bg : 0;
+	int ax, ay;
+	if (!t) { fill(&screen, 0, 0, SCREEN_W, SCREEN_H, colour_scale(floor, (int)(intro * 100))); return; }
+	bg_offset(&ax, &ay);
+	if (bg_mix < 1 && bg_old) {
+		int oax = (int)clampf(bg_ax - bg_from * ease_out(bg_mix) * 14, 0, BG_W - SCREEN_W);
+		gfx_background(bg_old, oax, bg_ay, t, ax, ay, (int)(ease_both(bg_mix) * 32), dark, floor);
+	} else gfx_background(t, ax, ay, 0, 0, 0, 0, dark, floor);
 }
 
-static canvas_t canvas(void) { return (canvas_t){ display_back(), display_stride, SCREEN_W, SCREEN_H }; }
-
-static int first_row(void)
+/* ---------------------------------------------------------------- shelf */
+/* The box as seen from behind: its picture of the game, framed */
+static const tex_t *back_of(int i)
 {
-	int visible = SCREEN_H / ROW, top = sel - visible / 2;
-	if (top > count - visible) top = count - visible;
-	return top < 0 ? 0 : top;
+	static tex_t *t; static int of = -1; static const tex_t *from;
+	const art_t *a = art_of(i);
+	if (!a->box || !a->bg) return 0;
+	if (of == i && from == a->bg) return t;
+	tex_free(t);
+	int w = a->box->w, h = a->box->h, ph = (w - 12) * 2 / 3;
+	if ((t = tex_new(w, h, false))) for (int x = 0; x < w; x++) for (int y = 0; y < h; y++) {
+		uint16_t c = colour_scale(a->accent, 34 - y * 16 / h);
+		int px = x - 6, py = y - 8;
+		if (px >= -1 && py >= -1 && px <= w - 12 && py <= ph) c = colour_scale(a->accent, 90);
+		if (px >= 0 && py >= 0 && px < w - 12 && py < ph) c = a->bg->px[(8 + py * 240 / ph) * BG_W + 32 + px * 320 / (w - 12)];
+		else if (y > ph + 18 && x > 8 && x < w - 8 - (y / 7 * 13) % (w / 2) && y < h - 14 && y % 7 < 2) c = colour_scale(a->accent, 62);
+		t->px[x * h + y] = c;
+	}
+	of = i; from = a->bg;
+	return t;
 }
 
-static void draw_list(canvas_t *c)
+static void draw_box(int i, float d)
 {
-	int top = first_row();
-	fill(c, 0, 0, LIST_W, SCREEN_H, C_BG);
-	for (int i = top; i < count && (i - top) * ROW < SCREEN_H; i++) {
-		int y = (i - top) * ROW + (count <= 5 ? 10 : 4);
-		bool on = i == sel;
-		if (on) { fill(c, 0, y, LIST_W, ROW, C_PANEL); fill(c, 0, y, 4, ROW, art.game == sel ? art.accent : C_DIM); }
-		if (rows[i].logo) {
-			image_t *l = rows[i].logo;
-			draw_image(c, l, 12 + (LOGO_W - l->w) / 2, y + (ROW - l->h) / 2, on ? 256 : 120);
-		} else {
-			int lines = text_wrap(0, FONT_BOLD, 15, 0, 0, 16, LIST_W - 20, 2, 0, 0, games[i].title);
-			if (lines > 2) lines = 2;
-			text_wrap(c, FONT_BOLD, 15, 14, y + ROW / 2 + 5 - (lines - 1) * 8, 16, LIST_W - 20, 2, 0, on ? C_TEXT : C_DIM, games[i].title);
-		}
+	float ad = fabsf(d), sign = d < 0 ? -1 : 1, near = ad < 1 ? ad : 1;
+	int g = wrap(i);
+	const art_t *a = art_of(g);
+	if (!a->box) return;
+	float kd = ease_both(details), ks = ease_both(showcase), rise = ease_out((intro - 0.25f - ad * 0.07f) * 1.9f);
+	double t = t_now - since_settled;
+	float sway = near < 0.5f && t > 0.4 ? sinf((float)fmod((t - 0.4) * 1.1, 2 * PI)) * clampf((float)(t - 0.4), 0, 1) : 0;
+	box_t b = { .front = a->box, .spine = colour_scale(a->accent, 62), .shine = -1 };
+
+	/* A place on the shelf ... */
+	float x = 160 + (ad < 1 ? d * 88 : sign * (88 + (ad - 1) * 41)), bottom = FLOOR, scale = 1 - 0.33f * near, angle = -sign * near * 1.02f + sway * 0.13f;
+	float light = 32 - near * 11 - (ad > 1 ? (ad - 1) * 5.5f : 0);
+	/* ... or in the details, where only one box is left */
+	if (kd > 0) {
+		float still = turn + ease_both(spin) * 2 * PI + 0.30f + sway * 0.16f;
+		if (near >= 0.5f) kd = ease_out(details * 1.8f);	/* the others leave before the text arrives */
+		x = lerp(x, 69 + d * 340, kd); bottom = lerp(bottom, 116 + a->box->h * 0.51f, kd);
+		scale = lerp(scale, 1.02f, kd); angle = lerp(angle, near < 0.5f ? still : 0.30f, kd); light = lerp(light, 32 - near * 20, kd);
+	}
+	bottom += (1 - rise) * 170 + ks * 175;
+	if (launch > 0) {
+		if (near < 0.5f) {
+			float e = ease_in(launch * 1.25f);
+			x = lerp(x, 160, ease_both(launch * 1.6f)); scale *= 1 + e * 1.9f; angle += ease_both(launch * 1.3f) * 2 * PI;
+			bottom = lerp(bottom, 120 + a->box->h * scale * 0.5f, ease_both(launch * 1.6f)); light *= 1 - ease_both((launch - 0.45f) * 2.4f);
+		} else { x += sign * ease_in(launch * 1.6f) * 260; light *= 1 - launch; }
+	}
+	/* A picture that has only just been loaded comes up from the dark */
+	light *= ease_out((float)(t_now - a->since_box) / 0.25f);
+	if (near < 0.08f && kd < 0.5f && launch <= 0 && t > 0.35) { float s = (float)fmod(t - 0.35, 6) / 0.75f; if (s < 1) b.shine = s; }
+	b.x = x; b.bottom = bottom; b.scale = scale; b.turn = angle; b.bright = (int)(light + 0.5f);
+	b.reflect = kd < 0.99f && launch <= 0 ? (int)(11 * (1 - kd)) : 0;
+	if (cosf(angle) < 0) b.back = back_of(g);
+	b.spine = colour_scale(a->accent, 62);
+	gfx_box(&b);
+}
+
+static double pulse_now(void) { return sin(fmod(t_now * 1.3, 2 * PI)); }
+
+/* The neighbours and their light, or (front) the chosen box alone */
+static void draw_shelf(bool front)
+{
+	int mid = (int)floorf(pos + 0.5f), reach = details >= 1 ? 0 : 5;
+	if (showcase >= 1) return;
+	if (front) { draw_box(mid, mid - pos); return; }
+	const art_t *a = art_of(wrap(mid));
+	float d = fabsf(pos - mid), strength = (1 - d * 1.4f) * (1 - ease_both(showcase)) * clampf(intro * 2 - 1, 0, 1), kd = ease_both(details);
+	double pulse = pulse_now();
+	if (launch > 0) strength *= 1 - launch;
+	gfx_glow((int)lerp(160, 69, kd), (int)lerp(FLOOR - 52, 116, kd), 125, 95, a->accent, (int)(strength * (118 + 14 * pulse)) & ~7);
+	/* From the outside in: the chosen one covers its neighbours */
+	for (int r = reach; r >= 1; r--) for (int s = -1; s <= 1; s += 2) {
+		int i = mid + r * s;
+		if (!ring && (i < 0 || i >= count)) continue;
+		/* the one that is further away from the middle first */
+		int j = pos > mid ? i : mid - r * s;
+		if (!ring && (j < 0 || j >= count)) continue;
+		draw_box(j, j - pos);
+	}
+}
+
+/* ---------------------------------------------------------------- words */
+static void draw_logo(void)
+{
+	int mid = (int)floorf(pos + 0.5f);
+	for (int i = mid - 1; i <= mid + 1; i++) {
+		if (!ring && (i < 0 || i >= count)) continue;
+		const art_t *a = art_of(wrap(i));
+		float d = i - pos, alpha = 1 - fabsf(d) * 2.1f;
+		if (alpha <= 0 || !a->logo) continue;
+		float kd = ease_both(details), ks = ease_both(showcase), kl = ease_both(launch * 1.5f), in = ease_back((intro - 0.35f) * 1.8f);
+		float w = a->logo->w, fit = PANE_W / (w - 16) < 0.74f ? PANE_W / (w - 16) : 0.74f;
+		float fresh = ease_out((float)(t_now - a->since_logo) / 0.22f);
+		float x = lerp(160 + d * 150, PANE_X + (w - 16) * fit / 2 + d * 90, kd), y = 38, scale = lerp(1 - fabsf(d) * 0.35f, fit, kd);
+		float big = 280 / w < 1.15f ? 280 / w : 1.15f;
+		x = lerp(x, 10 + w * big / 2, ks); y = lerp(y, 176, ks); scale = lerp(scale, big, ks);
+		x = lerp(x, 160, kl); y = lerp(y, 120, kl); scale = lerp(scale, 1.12f, kl);
+		if (intro < 1) { scale *= 1.5f - 0.5f * in; alpha *= clampf((intro - 0.35f) * 4, 0, 1); }
+		alpha *= fresh; scale *= 0.92f + 0.08f * fresh;
+		if (fabsf(scale - 1) < 0.004f) scale = 1;
+		gfx_sprite(&screen, a->logo, x, y, scale, (int)(alpha * 256));
 	}
 }
 
 static void by_line(const game_t *g, char *s, int n)
 {
-	snprintf(s, n, "%s%s%s", g->publisher, *g->publisher && *g->year ? ", " : "", g->year);
+	snprintf(s, n, "%s%s%s", g->publisher, *g->publisher && *g->year ? "  ·  " : "", g->year);
 }
 
-static void draw_box(canvas_t *c, int x, int bottom)
+/* A button with its letter; returns where the words after it end */
+static int hint(int x, int y, const char *key, const char *what, uint16_t accent, int alpha)
 {
-	int y = bottom - art.box->h;
-	fill(c, x - 1, y - 1, art.box->w + 2, art.box->h + 2, C_BG);
-	draw_image(c, art.box, x, y, 256);
+	int w = text_width(FONT_BOLD, 12, key);
+	gfx_round(&screen, x, y - 11, 14, 14, 7, accent, alpha);
+	text_alpha = alpha;
+	text(&screen, FONT_BOLD, 12, x + (15 - w) / 2, y, RGB(14, 15, 20), key);
+	x = text(&screen, FONT_TEXT, 13, x + 18, y, C_TEXT, what);
+	text_alpha = 256;
+	return x + 9;
 }
 
-static void draw_main(void)
+static void draw_words(uint16_t accent)
 {
-	canvas_t c = canvas();
-	const game_t *g = &games[sel];
-	char s[200];
-	int x = LIST_W + 10, tx = x, y = 153;
+	int mid = (int)floorf(pos + 0.5f);
+	const game_t *g = &games[wrap(mid)];
+	float calm = 1 - fabsf(pos - mid) * 2.2f, base = clampf((intro - 0.6f) * 2.5f, 0, 1) * clampf(1 - launch * 4, 0, 1), kd = ease_both(details), ks = ease_both(showcase);
+	char s[260];
+	bool fast = fabsf(speed) > 7 && count > 12;	/* on the way through a long shelf */
+	int alpha = (int)(256 * base * (1 - kd) * (fast ? 1 : clampf(calm, 0, 1)));
 
-	fill(&c, LIST_W, 0, SHOT_W, SCREEN_H, C_BG);
-	if (art.game == sel) {
-		if (art.shot) draw_image(&c, art.shot, LIST_W, 0, 256);
-		else fill(&c, LIST_W, 0, SHOT_W, SHOT_H, C_PANEL);
-		for (int i = 0; i < 28; i++) shade(&c, LIST_W, SHOT_H - 28 + i, SHOT_W, 1, C_BG, i * 9);
-		if (art.box) { draw_box(&c, x, 180); tx = x + art.box->w + 9; }
+	if (fast) snprintf(s, sizeof(s), "%d / %d", wrap(mid) + 1, count); else by_line(g, s, sizeof(s));
+	text_alpha = alpha;
+	text_wrap(&screen, FONT_TEXT, (int)lerp(14, 15, ks), (int)lerp(12, 19, ks), (int)lerp(227, 224, ks), 14, (int)lerp(178, 290, ks), 1, 0, C_TEXT, s);
+	text_alpha = 256;
+	alpha = (int)(256 * base * (1 - ks));
+	if (kd < 0.5f) { int a = (int)(alpha * (1 - kd * 2)); hint(hint(198, 227, "A", "Play", accent, a), 227, "X", "Details", accent, a); }
+	else { int a = (int)(alpha * (kd * 2 - 1)); hint(hint(PANE_X, 227, "A", "Play", accent, a), 227, "B", "Back", accent, a); }
+	/* Where we are */
+	if (count > 1) {
+		int w = SCREEN_W / count < 14 ? 14 : SCREEN_W / count;
+		float at = ring ? fmodf(fmodf(pos, count) + count, count) : clampf(pos, 0, count - 1);
+		if (at > count - 1) at = (count - at) * (count - 1);	/* runs back while the ring closes */
+		shade(&screen, 0, SCREEN_H - 3, SCREEN_W, 3, 0xffff, alpha * 22 >> 8);
+		shade(&screen, (int)(at / (count - 1) * (SCREEN_W - w)), SCREEN_H - 3, w, 3, accent, alpha);
 	}
-	bool two = text_wrap(0, FONT_BOLD, 17, 0, 0, 17, SCREEN_W - tx - 6, 2, 0, 0, g->title) > 1;
-	if (two) y -= 8;
-	text_wrap(&c, FONT_BOLD, 17, tx, y, 17, SCREEN_W - tx - 6, 2, 0, C_TEXT, g->title);
-	if (two) y += 17;
+}
+
+/* Title and description, drawn once and moved as a whole */
+static void make_pane(int i)
+{
+	const game_t *g = &games[i];
+	char s[260];
+	if (pane_game == i) return;
+	pane_game = i; tex_free(pane); pane = 0; scroll = 0; scroll_to = 0;
 	by_line(g, s, sizeof(s));
-	text_wrap(&c, FONT_TEXT, 13, tx, y + 16, 14, SCREEN_W - tx - 6, 1, 0, C_DIM, s);
-	text_wrap(&c, FONT_TEXT, 13, x, 196, 15, SHOT_W - 18, 3, 0, C_TEXT, g->description);
-	draw_list(&c);
-	if (*message) {
-		int h = 34 + 16 * text_wrap(0, FONT_TEXT, 14, 0, 0, 16, 240, 9, 0, 0, message);
-		shade(&c, 0, 0, SCREEN_W, SCREEN_H, 0, 170);
-		fill(&c, 28, 120 - h / 2, 264, h, RGB(48, 50, 62));
-		text_wrap(&c, FONT_TEXT, 14, 40, 120 - h / 2 + 26, 16, 240, 9, 0, C_TEXT, message);
-	}
-	display_flip(true);
+	int tl = text_wrap(0, FONT_BOLD, 16, 0, 0, 17, PANE_W, 3, 0, 0, g->title), dl = text_wrap(0, FONT_TEXT, 15, 0, 0, 18, PANE_W, 3, 0, 0, g->description);
+	if (tl > 3) tl = 3;
+	if (dl > 120) dl = 120;
+	int y = 14, h = tl * 17 + (*s ? 20 : 0) + dl * 18 + 6;
+	canvas_t c = { calloc(PANE_W * h, 2), PANE_W, PANE_W, h };
+	if (!c.px) return;
+	text_wrap(&c, FONT_BOLD, 16, 0, y, 17, PANE_W, 3, 0, 0xffff, g->title);
+	y += tl * 17;
+	if (*s) { text_wrap(&c, FONT_TEXT, 13, 0, y, 16, PANE_W, 1, 0, RGB(196, 196, 196), s); y += 20; }
+	text_wrap(&c, FONT_TEXT, 15, 0, y + 2, 18, PANE_W, -120, 0, RGB(236, 236, 236), g->description);
+	if ((pane = tex_new(PANE_W, h, true))) for (int k = 0; k < PANE_W * h; k++) { pane->a[k] = (c.px[k] >> 5 & 63) * 255 / 63; pane->px[k] = 0xffff; }
+	free(c.px);
+	pane_top = 74;
+	scroll_max = h > 212 - pane_top ? (h - (212 - pane_top) + 17) / 18 : 0;
 }
 
-/* All details of one game, with the full description */
-static void details(void)
+static void draw_pane(uint16_t accent)
 {
-	const game_t *g = &games[sel];
-	int skip = 0;
-	for (;;) {
-		canvas_t c = canvas();
-		int x = 16, tx = x, w, lines, room;
-		char s[200];
-		fill(&c, 0, 0, SCREEN_W, SCREEN_H, C_BG);
-		if (art.shot) { draw_image(&c, art.shot, LIST_W, 0, 110); for (int i = 0; i < 90; i++) shade(&c, LIST_W + i, 0, 1, SHOT_H, C_BG, 256 - i * 256 / 90); for (int i = 0; i < 60; i++) shade(&c, LIST_W, SHOT_H - 60 + i, SHOT_W, 1, C_BG, (i + 1) * 256 / 60); }
-		if (art.box) { draw_box(&c, x, 100); tx = x + art.box->w + 12; }
-		int y = 34, n = text_wrap(&c, FONT_BOLD, 20, tx, y, 21, SCREEN_W - tx - 12, 2, 0, C_TEXT, g->title);
-		y += (n > 1 ? 2 : 1) * 21;
-		by_line(g, s, sizeof(s));
-		text_wrap(&c, FONT_TEXT, 14, tx, y - 2, 16, SCREEN_W - tx - 12, 1, 0, C_DIM, s);
-		w = SCREEN_W - 40; room = 6;
-		lines = text_wrap(0, FONT_TEXT, 15, 0, 0, 17, w, room, 0, 0, g->description);
-		int max = lines > room ? lines - room : 0;
-		if (skip > max) skip = max;
-		text_wrap(&c, FONT_TEXT, 15, x, 124, 17, w, -room, skip, C_TEXT, g->description);
-		if (max) { fill(&c, SCREEN_W - 10, 112, 3, 102, C_PANEL); fill(&c, SCREEN_W - 10, 112 + skip * 102 / lines, 3, 102 * room / lines, art.accent); }
-		int hx = text(&c, FONT_BOLD, 13, x, 232, art.accent, "A");
-		hx = text(&c, FONT_TEXT, 13, hx + 5, 232, C_DIM, "Play");
-		hx = text(&c, FONT_BOLD, 13, hx + 16, 232, art.accent, "B");
-		text(&c, FONT_TEXT, 13, hx + 5, 232, C_DIM, "Back");
-		display_flip(true);
-		while (input_idle(1000)) ;
-		if (pressed & BTN(B_DOWN) && skip < max) skip++;
-		if (pressed & BTN(B_UP) && skip > 0) skip--;
-		if (pressed & (BTN(B_B) | BTN(B_X) | BTN(B_A) | BTN(B_START))) return;
+	float k = ease_out(details * 1.4f - 0.4f) * clampf(1 - fabsf(pos - target) * 1.6f, 0, 1) * clampf(1 - launch * 4, 0, 1);
+	const int bottom = 212, off = (int)(scroll * 18 + 0.5f);
+	if (k <= 0 || !pane) return;
+	int x = PANE_X + (int)((1 - k) * 46);
+	for (int y = pane_top; y < bottom; y++) {
+		int row = y - pane_top + off;
+		if (row >= pane->h) break;
+		/* Fades out at the edges where there is more to read */
+		int a = (int)(256 * k), up = y - pane_top, down = bottom - y;
+		if (off && up < 14) a = a * up / 14;
+		if (row + down < pane->h && down < 20) a = a * down / 20;
+		uint16_t *d = screen.px + y * SCREEN_W; const uint8_t *p = pane->a + row * PANE_W;
+		for (int i = 0; i < PANE_W && x + i < SCREEN_W; i++) if (p[i]) d[x + i] = colour_mix(d[x + i], C_TEXT, (p[i] * a >> 8) + 4);
+	}
+	if (scroll_max) {
+		int h = bottom - pane_top - 8, s = h * h / (h + scroll_max * 18);
+		shade(&screen, 314, pane_top + 4, 2, h, 0xffff, (int)(k * 36));
+		shade(&screen, 314, pane_top + 4 + (int)((h - s) * scroll / scroll_max), 2, s, accent, (int)(k * 256));
 	}
 }
 
-static void menu_background(uint16_t *dst, int stride)
+static void draw_message(void)
 {
-	canvas_t c = { dst, stride, SCREEN_W, SCREEN_H };
-	fill(&c, 0, 0, SCREEN_W, SCREEN_H, C_BG);
-	if (art.shot) draw_image(&c, art.shot, LIST_W, (SCREEN_H - SHOT_H) / 2, 256);
+	float k = ease_out(note);
+	if (note <= 0) return;
+	int lines = text_wrap(0, FONT_TEXT, 15, 0, 0, 18, 232, 9, 0, 0, message), h = 30 + 18 * (lines > 8 ? 8 : lines), y = 120 - h / 2 + (int)((1 - k) * 24);
+	gfx_fade(0, (int)(150 * k));
+	gfx_round(&screen, 30, y, 260, h, 10, RGB(38, 41, 54), (int)(250 * k));
+	text_alpha = (int)(256 * k);
+	text_wrap(&screen, FONT_TEXT, 15, 44, y + 28, 18, 232, 8, 0, C_TEXT, message);
+	text_alpha = 256;
 }
 
-static bool exists(const char *p) { struct stat st; return !stat(p, &st) && S_ISREG(st.st_mode); }
+/* ---------------------------------------------------------------- one frame */
+/* All that stands still while nobody presses a button. It is drawn once and then only copied. */
+static void draw_still(uint16_t accent)
+{
+	static uint16_t layer[SCREEN_W * SCREEN_H] __attribute__((aligned(32)));
+	static int have[5];
+	static double moved;
+	int ax, ay;
+	bool calm = pos == target && speed == 0 && (details == 0 || details == 1) && (showcase == 0 || showcase == 1) && launch == 0 && intro == 1 && bg_mix == 1 && bg_game == chosen();
+	const art_t *a = art_of(chosen());
+	for (int i = -5; i <= 5 && calm; i++) {	/* pictures that are still coming up */
+		int g = target + i;
+		if (!ring && (g < 0 || g >= count)) continue;
+		if (!art_of(wrap(g))->box || t_now - art_of(wrap(g))->since_box < 0.3) calm = false;
+	}
+	if (!calm) moved = t_now;
+	bg_offset(&ax, &ay);
+	int want[5] = { bg_game, ax, ay, (int)(118 + 14 * pulse_now()) & ~7, details > 0 ? 1 : showcase > 0 ? 2 : 0 };
+	if (calm && have[0] >= 0 && !memcmp(have, want, sizeof(have)) && a->bg) { memcpy(screen.px, layer, sizeof(layer)); return; }
+	draw_background(accent);
+	draw_shelf(false);
+	have[0] = -1;
+	if (calm && t_now > moved) { memcpy(layer, screen.px, sizeof(layer)); memcpy(have, want, sizeof(have)); }
+}
 
+static void step(void)
+{
+	static double before, before_real;
+	t_now = now();
+	float dt = clampf((float)(t_now - before), 0, 0.05f);
+	before = t_now;
+	/* The shelf hangs on a spring that swings a little too far */
+	for (int i = 0; i < 5; i++) { speed += ((target - pos) * 190 - speed * 23) * dt / 5; pos += speed * dt / 5; }
+	if (speed != 0) { moving += t_now - before_real; moving_frames++; }
+	before_real = t_now;
+	bool settled = fabsf(target - pos) < 0.02f && fabsf(speed) < 0.2f;
+	if (settled) { pos = target; speed = 0; } else since_settled = t_now;
+	details = approach(details, details_open, dt / 0.42f);
+	showcase = approach(showcase, showcase_on, dt / (showcase_on ? 0.9f : 0.3f));
+	intro = approach(intro, 1, dt / 1.0f);
+	note = approach(note, *message != 0, dt / 0.16f);
+	if (spin > 0) spin = approach(spin, 0, dt / 0.8f);
+	scroll += (scroll_to - scroll) * clampf(dt * 14, 0, 1);
+	if (details_open) {
+		float by_hand = (held & BTN(B_R) ? 1 : 0) - (held & BTN(B_L) ? 1 : 0);
+		if (by_hand != 0) turn += by_hand * dt * 3.6f;
+		else { float rest = roundf(turn / (2 * PI)) * 2 * PI; turn += (rest - turn) * clampf(dt * 4, 0, 1); }
+	} else turn = 0;
+	art_focus(chosen(), bg_game);
+	art_lock();
+	bg_step(dt);
+	uint16_t accent = art_of(wrap((int)floorf(pos + 0.5f)))->accent;
+	draw_still(accent);
+	draw_shelf(true);
+	draw_logo();
+	draw_words(accent);
+	art_unlock();
+	if (details > 0) { make_pane(chosen()); draw_pane(accent); }
+	draw_message();
+}
+
+static void go(int by)
+{
+	if (ring) { target += by; }
+	else {
+		int to = target + by;
+		if (to < 0) to = 0;
+		if (to > count - 1) to = count - 1;
+		if (to == target) speed += by > 0 ? 5 : -5;	/* the end: bumps against it */
+		target = to;
+	}
+	if (by) bg_from = by > 0 ? 1 : -1;
+}
+
+/* ---------------------------------------------------------------- starting a game */
 static void play(void)
 {
-	const game_t *g = &games[sel];
+	const game_t *g = &games[chosen()];
 	const system_t *s = system_find(g->type);
-	char core[600];
+	char core[600], accent[12];
 	char *args[32] = { "retropod-play", (char *)dir, core, g->rom, g->title };
 
 	if (!*g->rom || !exists(g->rom)) { snprintf(message, sizeof(message), "The game file is missing: %s", *g->rom ? g->rom + strlen(dir) + 1 : "no \"rom\" in games.yaml"); return; }
@@ -200,85 +413,156 @@ static void play(void)
 	if (!exists(core)) snprintf(core, sizeof(core), "%s/%s", CORES, s->core);
 	if (!exists(core)) { snprintf(message, sizeof(message), "The emulator file %s is missing.", s->core); return; }
 	for (int i = 0; i < s->noptions; i++) args[5 + i] = s->options[i];
+	args[5 + s->noptions] = s->buttons;
 	FILE *f = fopen(LAST, "w");
 	if (f) { fputs(g->rom, f); fclose(f); }
 
-	for (int i = 0; i < 2; i++) {	/* leave a clean screen in every buffer the player may show */
-		canvas_t c = canvas();
-		fill(&c, 0, 0, SCREEN_W, SCREEN_H, 0);
-		display_flip(true);
-	}
+	if (moving > 0.5) fprintf(stderr, "shelf: %.1f frames per second while moving\n", moving_frames / moving);
+	/* Its last frame, the logo on black, stays on the screen until the game shows its first */
+	double start = now();
+	while (launch < 1) { launch = clampf((float)(now() - start) / 0.85f + 0.02f, 0, 1); step(); screen_show(); }
+	art_lock();
+	snprintf(accent, sizeof(accent), "%u", art_of(chosen())->accent);
+	setenv("RETROPOD_ACCENT", accent, 1);
 	execv(PLAYER, args);
+	art_unlock();
+	launch = 0; intro = 0;
 	snprintf(message, sizeof(message), "The emulator could not be started.");
 }
 
+/* ---------------------------------------------------------------- start */
 /* Empty card, broken YAML: explain, and look again when a button is pressed */
 static void explain(const char *title, const char *body)
 {
-	canvas_t c = canvas();
-	fill(&c, 0, 0, SCREEN_W, SCREEN_H, C_BG);
-	text(&c, FONT_BOLD, 21, 24, 72, C_TEXT, title);
-	text_wrap(&c, FONT_TEXT, 15, 24, 100, 19, 272, 7, 0, C_DIM, body);
-	display_flip(true);
-	while (input_idle(1000)) ;
+	double start = now();
+	do {
+		float k = ease_out((float)(now() - start) / 0.5f), t = (float)fmod(now(), 628.3);
+		fill(&screen, 0, 0, SCREEN_W, SCREEN_H, RGB(8, 9, 16));
+		gfx_glow(80 + (int)(40 * sinf(t * 0.5f)), 200, 230, 150, RGB(150, 40, 90), (int)(110 * k));
+		gfx_glow(260 + (int)(30 * sinf(t * 0.4f + 2)), 30, 220, 150, RGB(30, 80, 170), (int)(110 * k));
+		text_alpha = (int)(256 * k);
+		int y = 84 + (int)((1 - k) * 20);
+		text_wrap(&screen, FONT_TITLE, 26, 24, y, 26, 272, 1, 0, C_TEXT, title);
+		text_wrap(&screen, FONT_TEXT, 15, 24, y + 28, 19, 272, 7, 0, C_TEXT, body);
+		text_alpha = 256;
+		screen_show();
+		input_poll();
+	} while (!pressed);
+}
+
+static char *line_of(const char *path)
+{
+	char *s = read_file(path, 0), *e;
+	if (s && (e = strchr(s, '\n'))) *e = 0;
+	return s;
+}
+
+static bool load_library(char *error, size_t n)
+{
+	char file[600], *last;
+	settings_load(dir);
+	settings_apply();
+	snprintf(file, sizeof(file), "%s/systems.yaml", dir);
+	systems_load(file);
+	systems_load(SYSTEMS);
+	count = library_load(dir, &games, error, n);
+	if (count <= 0) return false;
+	ring = count >= 7;
+	last = read_file(LAST, 0);
+	for (int i = 0; last && i < count; i++) if (!strcmp(last, games[i].rom)) target = i;
+	free(last);
+	pos = target;
+	snprintf(file, sizeof(file), "%s/.retropod/art", dir);
+	mkdir(file, 0755);
+	art_open(games, count, file, ring);
+	art_focus(chosen(), -1);
+	return true;
 }
 
 int main(int argc, char **argv)
 {
-	char error[300], file[600];
-	size_t len;
+	char error[300] = "", *status = 0, *text_of_error;
+	bool boot = argc > 1 && !strcmp(argv[1], "--boot"), loaded = false, asleep = false;
+	double start, seen, asked = 0;
 
-	dir = argc > 1 ? argv[1] : "games";
+	dir = argc > 1 + boot ? argv[1 + boot] : "games";
 	if (!display_open()) { fprintf(stderr, "no display\n"); return 1; }
 	input_open();
-	settings_load(dir);
-	settings_apply();
 	display_refresh(0);
-	snprintf(cache, sizeof(cache), "%s/.retropod/art", dir);
-	mkdir(cache, 0755);
-	snprintf(file, sizeof(file), "%s/systems.yaml", dir);
-	systems_load(file);
-	systems_load(SYSTEMS);
+	governor("performance");
+	start = now();
+	if (boot) for (bool ready = false;;) {
+		float t = (float)(now() - start);
+		if (t - asked > 0.2) {
+			asked = t; free(status); status = line_of(STATUS);
+			if (!ready && !access(READY, F_OK)) { ready = true; loaded = load_library(error, sizeof(error)); }
+		}
+		splash_frame(t, 0, status);
+		screen_show();
+		input_poll();
+		if (ready && t > (pressed ? 0 : SPLASH_TIME)) break;
+	}
+	if (!loaded) loaded = load_library(error, sizeof(error));
+	while (!loaded) {
+		bool other = status && *status;	/* startup has found something wrong itself */
+		explain(other ? "Problem with the card" : count ? "Check the game list" : "No games yet",
+			other ? status : count ? error : "Add your games to games.yaml on the card. README.txt next to it shows how.");
+		loaded = load_library(error, sizeof(error));
+	}
+	text_of_error = read_file(ERROR, 0);
+	if (text_of_error) { snprintf(message, sizeof(message), "%s", text_of_error); unlink(ERROR); }
+	free(text_of_error); free(status);
 
-	while ((count = library_load(dir, &games, error, sizeof(error))) <= 0)
-		explain(count ? "The game list has a problem" : "No games yet",
-			count ? error : "Add your games to games.yaml on the card. README.txt next to it shows how.");
-	rows = calloc(count, sizeof(*rows));
-
-	char *last = read_file(LAST, 0), *err = read_file(ERROR, &len);
-	for (int i = 0; last && i < count; i++) if (!strcmp(last, games[i].rom)) sel = i;
-	if (err) { snprintf(message, sizeof(message), "%s", err); unlink(ERROR); }
-	free(last); free(err);
-	art_drop();
-
-	bool dirty = true;
+	double boot_end = now();
+	seen = since_step = boot_end;
 	for (;;) {
-		if (dirty) { draw_main(); dirty = false; }
-
-		/* Load pictures only while no button is pressed, one at a time */
-		bool work = art.game != sel;
-		int next = -1, top = first_row();
-		for (int i = top; i < count && i < top + 6 && next < 0; i++) if (!rows[i].logo_tried) next = i;
-		if (input_idle(work ? 60 : next >= 0 ? 1 : 2000)) {
-			if (next >= 0) {
-				rows[next].logo_tried = true;
-				rows[next].logo = image_load(games[next].logo, LOGO_W, LOGO_H, false, cache);
-				dirty = rows[next].logo != 0;
-			} else if (work) { art_load(sel); dirty = true; }
-			continue;
+		step();
+		if (boot) {	/* the startup picture makes way */
+			float out = (float)(now() - boot_end) / 0.55f;
+			if (out < 1) splash_frame((float)(now() - start), clampf(out, 0.001f, 1), 0); else boot = false;
 		}
-		dirty = true;
+		screen_show();
+		input_poll();
+		t_now = now();
+		if (!pressed) {
+			double idle = held ? 0 : t_now - seen;
+			if (held) seen = t_now;
+			if (idle > SLEEP_AFTER) {	/* save the battery: dark, and nothing moves */
+				display_brightness(1); governor("ondemand"); asleep = true;
+				while (input_idle(60000)) ;
+				display_brightness(settings.brightness); governor("performance");
+			} else {
+				if (idle > SHOWCASE_AFTER && !*message) {
+					if (!showcase_on) { showcase_on = true; details_open = false; since_step = t_now; }
+					else if (t_now - since_step > SHOWCASE_EACH && count > 1) { since_step = t_now; if (!ring && target == count - 1) { target = 0; bg_from = 1; } else go(1); }
+				}
+				continue;
+			}
+		}
+		seen = t_now;
+		if (showcase_on || asleep) { showcase_on = asleep = false; continue; }	/* the first button only wakes it up */
 		if (*message) { *message = 0; continue; }
-		if (pressed & BTN(B_DOWN)) sel = (sel + 1) % count;
-		if (pressed & BTN(B_UP)) sel = (sel + count - 1) % count;
-		if (pressed & BTN(B_R)) sel = sel + 5 < count ? sel + 5 : count - 1;
-		if (pressed & BTN(B_L)) sel = sel > 5 ? sel - 5 : 0;
-		if (pressed & (BTN(B_A) | BTN(B_START))) play();
-		if (pressed & BTN(B_X)) {
-			art_load(sel);
-			details();
-			if (pressed & (BTN(B_A) | BTN(B_START))) play();
+		if (pressed & BTN(B_RIGHT)) go(1);
+		if (pressed & BTN(B_LEFT)) go(-1);
+		if (details_open) {
+			if (pressed & BTN(B_DOWN) && scroll_to < scroll_max) scroll_to++;
+			if (pressed & BTN(B_UP) && scroll_to > 0) scroll_to--;
+			if (pressed & (BTN(B_B) | BTN(B_X))) details_open = false;
+		} else {
+			if (pressed & BTN(B_R)) go(5);
+			if (pressed & BTN(B_L)) go(-5);
+			if (pressed & (BTN(B_X) | BTN(B_DOWN))) { details_open = true; spin = 1; pane_game = -1; }
+			if (pressed & BTN(B_SELECT) && count > 2) {	/* surprise me */
+				int by = 1 + (unsigned)(t_now * 1e4) % (count - 1);
+				if (ring) go(by < 9 && count > 18 ? by + 9 : by); else go(wrap(target + by) - target);
+			}
 		}
-		if (pressed & BTN(B_MENU)) { menu_t m = { "Settings", menu_background, 0, 0, 0 }; menu_run(&m); }
+		if (pressed & (BTN(B_A) | BTN(B_START))) play();
+		if (pressed & BTN(B_MENU)) {
+			art_lock(); uint16_t accent = art_of(chosen())->accent; art_unlock();
+			menu_t m = { .title = "Settings", .accent = accent };
+			menu_run(&m);
+			seen = now();
+		}
 	}
 }

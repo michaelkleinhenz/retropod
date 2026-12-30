@@ -24,10 +24,17 @@ Add a game
   Games have to be unpacked, not in a zip file.
 
 Buttons
-  In the list   A play, X details, L and R jump, Menu settings
+  A is the lower, B the right, X the left and Y the upper button.
+
+  On the shelf  Left and Right browse, A plays, X shows the details,
+                L and R jump, Select picks a surprise, Menu has the settings
+  In details    Up and Down scroll, L and R turn the box, B goes back
   In a game     Menu opens save states, scaling, volume and quit
-  Genesis       Y, B, A are A, B, C
-  TG16          A and B are I and II, Start is Run
+
+  Inside games the letters are always the game's own:
+  GBA           A and B are A and B; X and Y press them rapidly
+  Genesis       A and B are A and B; Y or R is C
+  TG16          A is I, B is II, Start is Run
 
 Folders
   saves         saved games (.sav) and save states (.state1 to .state5),

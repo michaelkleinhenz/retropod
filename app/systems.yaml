@@ -1,6 +1,10 @@
 # Which emulator runs which kind of game. To add one, put a libretro core into
 # the folder "cores" on the GAMES partition and describe it in a file
 # "systems.yaml" next to games.yaml. Entries there win over these.
+#
+# Buttons: A south, B east, X west, Y north. What a game calls A or its first button is
+# always A, B or its second button always B. Emulators have names of their own; where
+# those differ, "buttons" translates: button of the device: button of the core.
 systems:
   - type: GBA
     aliases: [Game Boy Advance]
@@ -13,6 +17,7 @@ systems:
   - type: GENESIS
     aliases: [Mega Drive, Megadrive, MD]
     core: picodrive_libretro.so
+    buttons: {A: Y, B: B, Y: A, R: A}   # the core's Y, B, A are the pad's A, B, C
     options:
       picodrive_frameskip: auto
 

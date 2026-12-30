@@ -7,4 +7,4 @@ CONFIG_BOOTDELAY=0
 CONFIG_CMD_GPIO=y
 CONFIG_USE_BOOTCOMMAND=y
 # Backlight (PE6) on as soon as U-Boot runs, then boot from the FAT partition.
-CONFIG_BOOTCOMMAND="gpio set PE6; setenv bootargs console=ttyS0,115200 panic=10; load mmc 0:1 0x80008000 zImage && load mmc 0:1 0x81c00000 model-s.dtb && bootz 0x80008000 - 0x81c00000"
+CONFIG_BOOTCOMMAND="gpio set PE6; setenv bootargs console=ttyS0,115200 quiet panic=10; load mmc 0:1 0x80008000 zImage && load mmc 0:1 0x81c00000 model-s.dtb && bootz 0x80008000 - 0x81c00000"
