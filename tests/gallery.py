@@ -188,7 +188,7 @@ def harbor(w, h, rng, box):
 
 
 GAMES = [   # title, publisher, year, type, scene, letters top / bottom, outline, box size, text
-    ('Starfall', 'RetroPod', 2026, 'GBA', space, (255, 250, 200), (255, 168, 30), (60, 10, 70), (440, 440), 'Steer a small ship through a night full of rocks and catch every star you can. Hold B to fly faster. The best score is kept on the card.'),
+    ('Comet Run', 'Blue Lantern', 1996, 'GBA', space, (255, 250, 200), (255, 168, 30), (60, 10, 70), (440, 440), 'One engine, one tank and a comet that will not wait. Thread the rocks, ride its tail and land before the ice is gone.'),
     ('Neon Overdrive', 'Halogen Works', 1993, 'GENESIS', city, (140, 250, 255), (255, 60, 170), (30, 6, 70), (400, 560), 'The highway closes at dawn. Until then it belongs to you: nine districts, forty rivals and one tank of fuel. Slipstream the convoys, jump the canal bridges and be first at the harbor when the sun comes up.\n\nTwo players can race on a split screen.'),
     ('Sunken Relay', 'Blue Lantern', 1991, 'TG16', deep, (255, 246, 170), (255, 150, 40), (6, 40, 80), (460, 440), 'A string of old radio buoys has gone silent. Take the little submarine Marigold down to the sea floor and wake them one by one.'),
     ('Dune Courier', 'Saltworks', 2002, 'GBA', desert, (255, 240, 190), (255, 110, 60), (90, 20, 50), (440, 440), 'Forty letters, one caravan and a desert that moves. Choose your route by the stars, trade water for rumours and deliver every letter before the summer storms.'),

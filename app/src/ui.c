@@ -36,6 +36,7 @@ double now(void)
 /* ---------------------------------------------------------------- display */
 int display_stride;
 unsigned held, pressed;
+static const int face_codes[4] = { 29, 56, 57, 42 }, face_buttons[4] = { B_A, B_B, B_X, B_Y };
 
 static const char *sys_backlight = "/sys/class/backlight/backlight/brightness";
 static const char *sys_refresh = "/sys/module/trimuifb/parameters/refresh";
@@ -103,6 +104,7 @@ void input_poll(void)
 	else for (int i = 0; i < B_COUNT; i++) if (!strcmp(n[i], t)) held = pressed = BTN(i);
 	setenv("RETROPOD_SCRIPT", script, 1);
 }
+int input_face(void) { input_poll(); for (int i = 0; i < 4; i++) if (pressed & BTN(face_buttons[i])) return face_codes[i]; return 0; }
 bool input_idle(int ms) { (void)ms; host_frames++; input_poll(); return !pressed; }
 #else
 static int fb = -1, buffers, cur, fb_h;
@@ -154,22 +156,25 @@ void input_open(void) { kbd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK | 
 static int button(int code)
 {
 	static const struct { int code, btn; } map[] = {
-		/* south, east, west, north */
-		{ KEY_LEFTCTRL, B_A }, { KEY_SPACE, B_B }, { KEY_LEFTALT, B_X }, { KEY_LEFTSHIFT, B_Y },
 		{ KEY_TAB, B_L }, { KEY_BACKSPACE, B_R }, { KEY_RIGHTCTRL, B_SELECT }, { KEY_ENTER, B_START },
 		{ KEY_ESC, B_MENU }, { KEY_UP, B_UP }, { KEY_DOWN, B_DOWN }, { KEY_LEFT, B_LEFT }, { KEY_RIGHT, B_RIGHT },
 	};
+	for (int i = 0; i < 4; i++) if (settings.face[i] == code) return face_buttons[i];
 	for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++) if (map[i].code == code) return map[i].btn;
 	return -1;
 }
 
+static int face_down;
+int input_face(void) { input_poll(); return face_down; }
+
 void input_poll(void)
 {
 	struct input_event ev;
-	pressed = 0;
+	pressed = 0; face_down = 0;
 	while (kbd >= 0 && read(kbd, &ev, sizeof(ev)) == sizeof(ev)) {
 		int b = ev.type == EV_KEY && ev.value != 2 ? button(ev.code) : -1;
 		if (b < 0) continue;
+		for (int i = 0; ev.value && i < 4; i++) if (ev.code == face_codes[i]) face_down = ev.code;
 		if (ev.value) { held |= BTN(b); pressed |= BTN(b); repeat_at = now() + 0.35; repeats = 0; }
 		else held &= ~BTN(b);
 	}
@@ -365,7 +370,8 @@ bool write_file(const char *path, const void *data, size_t len)
 	return true;
 }
 
-settings_t settings = { SCALE_FIT, 1, 7, 6 };
+/* KEY_LEFTCTRL, KEY_LEFTALT, KEY_SPACE, KEY_LEFTSHIFT: only a first guess, see face_known */
+settings_t settings = { SCALE_FIT, 1, 7, 6, { 29, 56, 57, 42 }, false };
 static char settings_path[512];
 
 static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -381,6 +387,11 @@ void settings_load(const char *games_dir)
 	if ((p = strstr(d, "smooth="))) settings.smooth = !!atoi(p + 7);
 	if ((p = strstr(d, "volume="))) settings.volume = clamp(atoi(p + 7), 0, 10);
 	if ((p = strstr(d, "brightness="))) settings.brightness = clamp(atoi(p + 11), 1, 10);
+	int f[4], sum = 0;
+	if ((p = strstr(d, "buttons=")) && sscanf(p + 8, "%d,%d,%d,%d", &f[0], &f[1], &f[2], &f[3]) == 4) {
+		for (int i = 0; i < 4; i++) for (int k = 0; k < 4; k++) if (f[i] == face_codes[k]) sum |= 1 << k;
+		if (sum == 15) { memcpy(settings.face, f, sizeof(f)); settings.face_known = true; }
+	}
 	free(d);
 }
 void settings_save(void)
@@ -388,6 +399,7 @@ void settings_save(void)
 	char b[128];
 	int n = snprintf(b, sizeof(b), "scaling=%d\nsmooth=%d\nvolume=%d\nbrightness=%d\n",
 			 settings.scaling, settings.smooth, settings.volume, settings.brightness);
+	if (settings.face_known) n += snprintf(b + n, sizeof(b) - n, "buttons=%d,%d,%d,%d\n", settings.face[0], settings.face[1], settings.face[2], settings.face[3]);
 	write_file(settings_path, b, n);
 }
 void settings_apply(void) { display_brightness(settings.brightness); audio_volume(settings.volume); }

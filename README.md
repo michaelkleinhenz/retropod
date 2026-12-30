@@ -21,6 +21,7 @@ one shelf with all your games, whatever console they came from.
 ## Buttons
 
 A is the lower button, B the right, X the left, Y the upper one, in the menus and in every game.
+RetroPod asks for the four once, on its first start; "Set up buttons" in the settings asks again.
 
 | | A | B | X | Y | L | R |
 |---|---|---|---|---|---|---|
@@ -50,15 +51,15 @@ Games are described in `games.yaml`; see `demo/card/README.txt`. `type` is `GBA`
 
 ```yaml
 games:
-  - title: Starfall
-    publisher: RetroPod
-    year: 2026
-    description: Steer a small ship through a night full of rocks.
-    logo: art/starfall-logo.png
-    box: art/starfall-box.jpg
-    screenshot: art/starfall-screen.png
+  - title: My Game
+    publisher: Someone
+    year: 2003
+    description: What it is about.
+    logo: art/mygame-logo.png
+    box: art/mygame-box.jpg
+    screenshot: art/mygame-screen.png
     type: GBA
-    rom: roms/starfall.gba
+    rom: roms/mygame.gba
 ```
 
 ### From ScreenScraper
@@ -106,7 +107,8 @@ Built-in ones are in `app/systems.yaml`. Menu, save states and scaling come with
 |---|---|
 | `app/` | Startup picture, shelf, player with in-game menu |
 | `board/trimui-model-s/` | Device tree, display driver, kernel and U-Boot settings, startup |
-| `demo/` | Starfall, a small free GBA game, and the files a new card starts with |
+| `demo/card/` | The files a new card starts with. It has no games |
+| `demo/starfall/` | A small GBA test game. It is not part of the image |
 | `docs/hardware.md` | Everything known about the hardware |
 | `probe/` | Tool that reads the hardware setup from a stock device |
 | `scripts/build.sh` | Builds the SD image |

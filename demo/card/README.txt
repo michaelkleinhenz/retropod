@@ -24,7 +24,8 @@ Add a game
   Games have to be unpacked, not in a zip file.
 
 Buttons
-  A is the lower, B the right, X the left and Y the upper button.
+  A is the lower, B the right, X the left and Y the upper button. RetroPod asks
+  for them once. "Set up buttons" in the settings asks again.
 
   On the shelf  Left and Right browse, A plays, X shows the details,
                 L and R jump, Select picks a surprise, Menu has the settings

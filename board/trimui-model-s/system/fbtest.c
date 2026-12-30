@@ -26,8 +26,8 @@
 static const struct { int code; const char *name; int x, y; } keys[] = {
 	{ KEY_UP, "Up", 56, 92 }, { KEY_DOWN, "Down", 48, 140 },
 	{ KEY_LEFT, "Left", 16, 116 }, { KEY_RIGHT, "Right", 80, 116 },
-	{ KEY_LEFTCTRL, "A", 256, 140 }, { KEY_SPACE, "B", 288, 116 },
-	{ KEY_LEFTALT, "X", 224, 116 }, { KEY_LEFTSHIFT, "Y", 256, 92 },
+	{ KEY_LEFTCTRL, "A", 256, 140 }, { KEY_LEFTALT, "B", 288, 116 },
+	{ KEY_SPACE, "X", 224, 116 }, { KEY_LEFTSHIFT, "Y", 256, 92 },
 	{ KEY_TAB, "L", 16, 52 }, { KEY_BACKSPACE, "R", 288, 52 },
 	{ KEY_RIGHTCTRL, "Select", 88, 180 }, { KEY_ENTER, "Start", 184, 180 },
 	{ KEY_ESC, "Menu", 144, 52 },
@@ -196,7 +196,7 @@ int main(int argc, char **argv)
 			if (ev.code == KEY_LEFTCTRL) page = (page + 1) % 4;
 			if (ev.code == KEY_UP) brightness(1);
 			if (ev.code == KEY_DOWN) brightness(-1);
-			if (ev.code == KEY_SPACE && page != 3) { if (system("soundtest &")) {} }
+			if (ev.code == KEY_LEFTALT && page != 3) { if (system("soundtest &")) {} }
 			if (ev.code == KEY_ESC && page != 3) { if (system("savelog &")) {} }
 		}
 	}

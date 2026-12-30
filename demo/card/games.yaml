@@ -1,14 +1,12 @@
-# Your games. Copy an entry, change it, and it shows up in the list.
+# Your games. Take the # away from the example, change it, and it shows up on the shelf.
 # Paths start at the folder of this file. Pictures can be PNG or JPG.
 games:
-  - title: Starfall
-    publisher: RetroPod
-    year: 2026
-    description: >
-      Steer a small ship through a night full of rocks and catch every star
-      you can. Hold B to fly faster. The best score is kept on the card.
-    logo: art/starfall-logo.png
-    box: art/starfall-box.jpg
-    screenshot: art/starfall-screen.png
-    type: GBA
-    rom: roms/starfall.gba
+#  - title: My Game
+#    publisher: Someone
+#    year: 2003
+#    description: What it is about.
+#    logo: art/mygame-logo.png
+#    box: art/mygame-box.jpg
+#    screenshot: art/mygame-screen.png
+#    type: GBA
+#    rom: roms/mygame.gba

@@ -450,6 +450,44 @@ static void explain(const char *title, const char *body)
 	} while (!pressed);
 }
 
+/* TrimUI's names of the four face buttons say nothing about where they are, so ask once */
+static void learn_buttons(void)
+{
+	static const char *letter = "ABXY", *place[] = { "lower", "right", "left", "upper" };
+	static const int at[4][2] = { { 0, 1 }, { 1, 0 }, { -1, 0 }, { 0, -1 } };
+	const uint16_t colour[4] = { RGB(92, 222, 120), RGB(255, 82, 92), RGB(64, 170, 255), RGB(255, 206, 62) };
+	int got[4], n = 0; char s[60];
+	double start = now(), taken = -9, done = 0;
+	while (!done || now() - done < 0.7) {
+		float t = (float)fmod(now() - start, 628.3), k = ease_out((float)(now() - start) / 0.4f);
+		fill(&screen, 0, 0, SCREEN_W, SCREEN_H, RGB(8, 9, 16));
+		gfx_glow(160 + (n < 4 ? at[n][0] * 40 : 0), 146 + (n < 4 ? at[n][1] * 40 : 0), 150, 110, n < 4 ? colour[n] : RGB(92, 222, 120), (int)(90 * k));
+		if (n < 4) snprintf(s, sizeof(s), "Press the %s button", place[n]); else snprintf(s, sizeof(s), "All set");
+		text(&screen, FONT_TITLE, 24, (SCREEN_W - text_width(FONT_TITLE, 24, s)) / 2, 40, C_TEXT, s);
+		snprintf(s, sizeof(s), "%s", now() - taken < 1.5 ? "You have already used that one" : n < 4 ? "RetroPod asks this only once" : "");
+		text(&screen, FONT_TEXT, 14, (SCREEN_W - text_width(FONT_TEXT, 14, s)) / 2, 62, C_DIM, s);
+		for (int i = 0; i < 4; i++) {
+			int r = i == n ? 23 + (int)(3 * sinf(t * 6)) : 21, x = 160 + at[i][0] * 44, y = 146 + at[i][1] * 44;
+			char l[2] = { letter[i], 0 };
+			gfx_round(&screen, x - r, y - r, 2 * r, 2 * r, r, i <= n ? colour[i] : RGB(46, 49, 64), i < n || i == n ? 256 : 220);
+			if (i == n) gfx_round(&screen, x - r + 3, y - r + 3, 2 * r - 6, 2 * r - 6, r - 3, RGB(18, 20, 30), 256);
+			text(&screen, FONT_BOLD, 22, x - text_width(FONT_BOLD, 22, l) / 2, y + 8, i < n ? RGB(12, 13, 18) : i == n ? colour[i] : C_DIM, l);
+		}
+		screen_show();
+		int code = input_face();
+		if (!code || n == 4) continue;
+		bool used = false;
+		for (int i = 0; i < n; i++) if (got[i] == code) used = true;
+		if (used) { taken = now(); continue; }
+		got[n++] = code; taken = -9;
+		if (n == 4) done = now();
+	}
+	memcpy(settings.face, got, sizeof(got)); settings.face_known = true;
+	settings_save();
+	held = pressed = 0;
+	fprintf(stderr, "buttons: A %d, B %d, X %d, Y %d\n", got[0], got[1], got[2], got[3]);
+}
+
 static char *line_of(const char *path)
 {
 	char *s = read_file(path, 0), *e;
@@ -503,6 +541,7 @@ int main(int argc, char **argv)
 		if (ready && t > (pressed ? 0 : SPLASH_TIME)) break;
 	}
 	if (!loaded) loaded = load_library(error, sizeof(error));
+	if (!settings.face_known) { learn_buttons(); boot = false; }
 	while (!loaded) {
 		bool other = status && *status;	/* startup has found something wrong itself */
 		explain(other ? "Problem with the card" : count ? "Check the game list" : "No games yet",
@@ -560,7 +599,7 @@ int main(int argc, char **argv)
 		if (pressed & (BTN(B_A) | BTN(B_START))) play();
 		if (pressed & BTN(B_MENU)) {
 			art_lock(); uint16_t accent = art_of(chosen())->accent; art_unlock();
-			menu_t m = { .title = "Settings", .accent = accent };
+			menu_t m = { .title = "Settings", .accent = accent, .buttons = learn_buttons };
 			menu_run(&m);
 			seen = now();
 		}

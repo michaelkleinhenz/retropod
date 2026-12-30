@@ -70,11 +70,9 @@ install -m 644 "$TOP/app/systems.yaml" "$ROOT/etc/retropod/"
 for l in ld-linux.so.3 libc.so.6 libm.so.6; do cp -L "$(${CROSS_COMPILE}gcc -print-file-name=$l)" "$ROOT/lib/$l"; done
 ${CROSS_COMPILE}strip --strip-unneeded "$ROOT"/lib/lib*.so.6
 
-# What a new card starts with
-make -s -C "$TOP/demo/starfall" FONT="$W"
+# What a new card starts with: instructions and empty folders, no games
 cp -r "$TOP/demo/card/." "$ROOT/share/starter/"
-mkdir -p "$ROOT/share/starter/roms"
-cp "$TOP/demo/starfall/starfall.gba" "$ROOT/share/starter/roms/"
+mkdir -p "$ROOT/share/starter"/{roms,art}
 
 # Linux, with the root filesystem built in
 cd "$W/$LINUX"

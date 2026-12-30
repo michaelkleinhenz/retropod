@@ -459,7 +459,7 @@ int main(int argc, char **argv)
 	display_refresh((int)(av.timing.fps * 1000 + 0.5));
 
 	const char *accent = getenv("RETROPOD_ACCENT");
-	menu_t menu = { argv[4], accent ? atoi(accent) : 0, render_frame, state_save, state_load, state_thumb };
+	menu_t menu = { argv[4], accent ? atoi(accent) : 0, render_frame, 0, state_save, state_load, state_thumb };
 	double next = now(), second = next + 1, stats = next + 10; int frames = 0, low = 0;
 	for (;;) {
 		input_poll();

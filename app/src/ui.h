@@ -17,11 +17,14 @@ void display_refresh(int millihertz);	/* 0: panel default */
 void display_brightness(int level);	/* 1..10 */
 
 /* ---- buttons: bit numbers follow the libretro joypad ---- */
+/* A south, B east, X west, Y north. Which contact belongs to which position is learned on the device */
 enum { B_B, B_Y, B_SELECT, B_START, B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_X, B_L, B_R, B_MENU, B_COUNT };
 #define BTN(b) (1u << (b))
 extern unsigned held, pressed;	/* pressed: went down since the last poll, with repeat for directions */
 void input_open(void);
 void input_poll(void);
+/* Raw face buttons, for learning: waits for nothing, returns the code of one that went down, or 0 */
+int input_face(void);
 bool input_idle(int ms);	/* sleeps until a button event or timeout; true on timeout */
 
 double now(void);
@@ -41,7 +44,7 @@ int text_wrap(canvas_t *c, int font, int size, int x, int y, int line_h, int max
 
 /* ---- settings kept on the card ---- */
 enum { SCALE_FIT, SCALE_FULL, SCALE_ORIGINAL, SCALE_COUNT };
-typedef struct { int scaling, smooth, volume, brightness; } settings_t;
+typedef struct { int scaling, smooth, volume, brightness; int face[4]; bool face_known; } settings_t;	/* face: codes of A, B, X, Y */
 extern settings_t settings;
 void settings_load(const char *games_dir);
 void settings_save(void);
