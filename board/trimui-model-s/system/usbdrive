@@ -1,0 +1,63 @@
+#!/bin/sh
+# What a computer sees at the USB-C port. GPL-2.0-or-later
+#   usbdrive shell   a serial port with the service shell; this is the normal state
+#   usbdrive start   takes GAMES away from RetroPod and shows it as a drive
+#   usbdrive stop    takes it back
+# Only one of the two at a time: the chip has few endpoints, and both would need the large one.
+G=/sys/kernel/config/usb_gadget/g1
+GAMES=/games
+SHELL_F=acm.0 DRIVE_F=mass_storage.0
+
+unplug() {
+	[ -z "$(cat UDC)" ] || echo >UDC
+	rm -f configs/c.1/$SHELL_F configs/c.1/$DRIVE_F
+}
+plug() { # FUNCTION VENDOR PRODUCT. Computers remember what a number was, so each function has its own
+	echo $2 >idVendor; echo $3 >idProduct
+	ln -s functions/$1 configs/c.1/
+	ls /sys/class/udc | head -n 1 >UDC
+}
+mounted() { grep -q " $GAMES " /proc/mounts; }
+
+mkdir -p $G && cd $G || exit 1
+case $1 in
+shell)
+	mkdir -p strings/0x409 configs/c.1/strings/0x409 functions/$SHELL_F
+	echo RetroPod >strings/0x409/manufacturer
+	echo RetroPod >strings/0x409/product
+	echo 0001 >strings/0x409/serialnumber
+	echo RetroPod >configs/c.1/strings/0x409/configuration
+	unplug
+	plug $SHELL_F 0x1d6b 0x0104
+	;;
+start)
+	. /tmp/card
+	unplug	# also ends the service shell, which might be using the card
+	sync
+	i=0
+	while mounted && ! umount $GAMES 2>/dev/null; do
+		i=$((i + 1))
+		[ $i = 10 ] && fuser -k -m $GAMES >/dev/null 2>&1
+		# Never show a drive that RetroPod still uses: both would write to it and destroy it
+		[ $i -lt 20 ] || { echo "usbdrive: $GAMES is in use" >&2; plug $SHELL_F 0x1d6b 0x0104; exit 1; }
+		usleep 100000
+	done
+	mkdir -p functions/$DRIVE_F
+	L=functions/$DRIVE_F/lun.0
+	echo 1 >$L/removable
+	echo "RetroPod Games" >$L/inquiry_string
+	echo ${P}2 >$L/file && sleep 1 && plug $DRIVE_F 0x0525 0xa4a5
+	;;
+stop)
+	. /tmp/card
+	unplug
+	[ ! -d functions/$DRIVE_F ] || echo >functions/$DRIVE_F/lun.0/file
+	sync
+	mounted || mount -t vfat -o $OPT ${P}2 $GAMES
+	R=$?
+	sleep 1
+	plug $SHELL_F 0x1d6b 0x0104
+	exit $R
+	;;
+*)	sed -n '2,6p' "$0"; exit 1 ;;
+esac

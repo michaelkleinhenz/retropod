@@ -18,6 +18,7 @@
 #include "menu.h"
 #include "resume.h"
 #include "splash.h"
+#include "usb.h"
 
 #ifdef HOST
 #define CORES "cores"
@@ -280,18 +281,6 @@ static void by_line(const game_t *g, char *s, int n)
 	snprintf(s, n, "%s%s%s", g->publisher, *g->publisher && *g->year ? "  ·  " : "", g->year);
 }
 
-/* A button with its letter; returns where the words after it end */
-static int hint(int x, int y, const char *key, const char *what, uint16_t accent, int alpha)
-{
-	int w = text_width(FONT_BOLD, 12, key);
-	gfx_round(&screen, x, y - 11, 14, 14, 7, accent, alpha);
-	text_alpha = alpha;
-	text(&screen, FONT_BOLD, 12, x + (15 - w) / 2, y, RGB(14, 15, 20), key);
-	x = text(&screen, FONT_TEXT, 13, x + 18, y, C_TEXT, what);
-	text_alpha = 256;
-	return x + 9;
-}
-
 static void draw_words(uint16_t accent)
 {
 	int mid = (int)floorf(pos + 0.5f);
@@ -411,6 +400,35 @@ static void draw_offer(float t)
 	hint(hint(90, 222, "A", "Continue", accent, soft), 222, "B", "Not now", accent, soft);
 }
 
+/* A computer is at the other end of the cable: that is worth a question, once */
+static float usb_card; static bool usb_asking;
+
+static void draw_usb_question(uint16_t accent)
+{
+	usb_card = approach(usb_card, usb_asking, 0.1f);
+	if (usb_card <= 0) return;
+	float k = ease_out(usb_card);
+	int y = 66 + (int)((1 - k) * 24), a = (int)(256 * k);
+	gfx_fade(0, (int)(160 * k));
+	gfx_round(&screen, 30, y, 260, 112, 10, RGB(38, 41, 54), (int)(250 * k));
+	text_alpha = a;
+	text(&screen, FONT_TITLE, 20, 46, y + 30, C_TEXT, "Connected to a computer");
+	text_wrap(&screen, FONT_TEXT, 15, 46, y + 53, 18, 230, 2, 0, C_TEXT, "Show the card there as a drive, to add games or an update?");
+	text_alpha = 256;
+	hint(hint(46, y + 98, "A", "Show it", accent, a), y + 98, "B", "Not now", accent, a);
+}
+
+/* Becomes another process, so that nothing here can still have a file open on the card */
+static void open_usb(void)
+{
+	char *args[] = { "retropod", "--usb", (char *)dir, 0 };
+	usb_answered();
+	favorites_wait();
+	art_lock();
+	execv("/proc/self/exe", args);
+	art_unlock();
+}
+
 /* ---------------------------------------------------------------- which games */
 static void say(const char *s) { snprintf(toast, sizeof(toast), "%s", s); toast_until = t_now + 1.6; }
 
@@ -508,6 +526,7 @@ static void step(void)
 	if (details > 0) { make_pane(chosen()); draw_pane(accent); }
 	offer = approach(offer, offering, dt / 0.35f);
 	if (offer > 0 && !going_on) { art_lock(); draw_offer(0); art_unlock(); }
+	draw_usb_question(accent);
 	draw_message();
 }
 
@@ -577,8 +596,10 @@ static void explain(const char *title, const char *body)
 		text_wrap(&screen, FONT_TITLE, 26, 24, y, 26, 272, 1, 0, C_TEXT, title);
 		text_wrap(&screen, FONT_TEXT, 15, 24, y + 28, 19, 272, 7, 0, C_TEXT, body);
 		text_alpha = 256;
+		hint(hint(24, 227, "A", "Look again", RGB(72, 200, 250), (int)(256 * k)), 227, "X", "Connect to a computer", RGB(72, 200, 250), (int)(256 * k));
 		screen_show();
 		input_poll();
+		if (usb_wants_question() || pressed & BTN(B_X)) open_usb();	/* nothing else to do here */
 	} while (!pressed);
 }
 
@@ -657,14 +678,21 @@ static bool load_library(char *error, size_t n, bool boot)
 int main(int argc, char **argv)
 {
 	char error[300] = "", *status = 0, *text_of_error;
+	bool usb = argc > 1 && !strcmp(argv[1], "--usb");
 	bool boot = argc > 1 && !strcmp(argv[1], "--boot"), loaded = false, asleep = false;
 	double start, seen, asked = 0;
 
-	dir = argc > 1 + boot ? argv[1 + boot] : "games";
+	dir = argc > 1 + (boot || usb) ? argv[1 + (boot || usb)] : "games";
 	if (!display_open()) { fprintf(stderr, "no display\n"); return 1; }
 	input_open();
 	display_refresh(0);
 	governor("performance");
+	if (usb) {
+		usb_run(dir);
+		char *args[] = { "retropod", (char *)dir, 0 };
+		execv("/proc/self/exe", args);
+		return 1;	/* init starts the shelf again */
+	}
 	start = now();
 	if (boot) for (bool ready = false;;) {
 		float t = (float)(now() - start);
@@ -699,6 +727,7 @@ int main(int argc, char **argv)
 			if (out < 1) splash_frame((float)(now() - start), clampf(out, 0.001f, 1), 0); else boot = false;
 		}
 		if (left_off && !boot && !asked_already && intro >= 1 && !*message) offering = asked_already = true;
+		if (!boot && intro >= 1 && !*message && !offering && !usb_asking && usb_wants_question()) { usb_asking = true; showcase_on = false; seen = now(); }
 		screen_show();
 		bool up_before = held & BTN(B_UP);	/* one change per press, however long it is held */
 		input_poll();
@@ -708,10 +737,10 @@ int main(int argc, char **argv)
 			if (held) seen = t_now;
 			if (idle > SLEEP_AFTER) {	/* save the battery: dark, and nothing moves */
 				display_brightness(1); governor("ondemand"); asleep = true;
-				while (input_idle(60000)) ;
+				while (input_idle(3000) && !usb_wants_question()) ;
 				display_brightness(settings.brightness); governor("performance");
 			} else {
-				if (idle > SHOWCASE_AFTER && !*message && !offering) {
+				if (idle > SHOWCASE_AFTER && !*message && !offering && !usb_asking) {
 					if (!showcase_on) { showcase_on = true; details_open = false; since_step = t_now; }
 					else if (t_now - since_step > SHOWCASE_EACH && count > 1) { since_step = t_now; if (!ring && target == count - 1) { target = 0; bg_from = 1; } else go(1); }
 				}
@@ -721,6 +750,11 @@ int main(int argc, char **argv)
 		seen = t_now;
 		if (showcase_on || asleep) { showcase_on = asleep = false; continue; }	/* the first button only wakes it up */
 		if (*message) { *message = 0; continue; }
+		if (usb_asking) {
+			if (pressed & (BTN(B_A) | BTN(B_START))) open_usb();
+			if (pressed & (BTN(B_A) | BTN(B_START) | BTN(B_B) | BTN(B_MENU))) { usb_asking = false; usb_answered(); }
+			continue;
+		}
 		if (offering) {
 			if (pressed & (BTN(B_A) | BTN(B_START))) play(true);
 			offering = false;
@@ -755,7 +789,7 @@ int main(int argc, char **argv)
 		if (pressed & (BTN(B_A) | BTN(B_START))) play(false);
 		if (pressed & BTN(B_MENU)) {
 			art_lock(); uint16_t accent = art_of(chosen())->accent; art_unlock();
-			menu_t m = { .title = "Settings", .accent = accent, .filter = true, .buttons = learn_buttons };
+			menu_t m = { .title = "Settings", .accent = accent, .filter = true, .buttons = learn_buttons, .usb = open_usb };
 			int before = settings.filter;
 			menu_run(&m);
 			t_now = now();

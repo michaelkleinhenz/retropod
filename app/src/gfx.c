@@ -360,3 +360,15 @@ void gfx_box(const box_t *b)
 	if (c < 0) side(b, b->back, x[2], z[2], x[3], z[3], h, front, false);
 	else side(b, b->front, x[0], z[0], x[1], z[1], h, front, b->shine >= 0 && b->shine <= 1);
 }
+
+/* A button with its letter; returns where the words after it end */
+int hint(int x, int y, const char *key, const char *what, uint16_t accent, int alpha)
+{
+	int w = text_width(FONT_BOLD, 12, key);
+	gfx_round(&screen, x, y - 11, 14, 14, 7, accent, alpha);
+	text_alpha = alpha;
+	text(&screen, FONT_BOLD, 12, x + (15 - w) / 2, y, RGB(14, 15, 20), key);
+	x = text(&screen, FONT_TEXT, 13, x + 18, y, C_TEXT, what);
+	text_alpha = 256;
+	return x + 9;
+}

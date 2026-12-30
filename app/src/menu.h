@@ -11,6 +11,7 @@ typedef struct {
 	void (*render)(uint16_t *dst, int stride);
 	bool filter;					/* shelf only: offer settings.filter */
 	void (*buttons)(void);				/* shelf only: learn the buttons */
+	void (*usb)(void);				/* shelf only: show the card to a computer */
 	/* In-game only, otherwise 0 */
 	bool (*save)(int slot);
 	bool (*load)(int slot);

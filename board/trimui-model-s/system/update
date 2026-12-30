@@ -1,0 +1,62 @@
+#!/bin/sh
+# Installs GAMES/retropod-update*.zip, if there is one, and restarts. GPL-2.0-or-later
+# The power may go at any moment. So everything is unpacked and checked next to the old files
+# first, each file is then exchanged in one step, and the zip stays until the very end:
+# after an interruption the next start simply does it again.
+. /tmp/card
+GAMES=${1:-/games} SYS=/system NEW=/system/update.new LOG=/tmp/retropod.log
+say() { echo "$*" >>$LOG; echo "$*" >/tmp/retropod.status; }
+
+ZIP=
+for z in "$GAMES"/retropod-update*.zip; do [ -f "$z" ] && ZIP=$z; done
+[ -n "$ZIP" ] || exit 0
+
+finish() { # sentence for the shelf
+	cd /; rm -rf $NEW; sync
+	mount -o remount,ro $SYS
+	echo "$*" >>$LOG
+}
+refuse() {
+	finish "$*"
+	mv -f "$ZIP" "$GAMES/not-installed.zip"; sync
+	echo "$* It is now called not-installed.zip." >/tmp/retropod.error
+	rm -f /tmp/retropod.status
+	exit 1
+}
+
+say "Checking the update ..."
+mountpoint -q $SYS || mount -t vfat -o ro ${P}1 $SYS || { echo "The SYSTEM partition cannot be read." >/tmp/retropod.error; exit 1; }
+mount -o remount,rw $SYS || { echo "The SYSTEM partition cannot be written." >/tmp/retropod.error; exit 1; }
+rm -rf $NEW; mkdir -p $NEW
+unzip -l "$ZIP" >/tmp/update.list 2>&1 && grep -q SHA256SUMS /tmp/update.list ||
+	refuse "The update was not installed: the file is damaged or not a RetroPod update."
+NEED=$(($(tail -n 1 /tmp/update.list | awk '{print $1}') / 1024 + 1024))
+FREE=$(df -k $SYS | tail -n 1 | awk '{print $4}')
+[ "$FREE" -gt "$NEED" ] || refuse "The update was not installed: there is not enough space on the SYSTEM partition."
+unzip -q -o "$ZIP" -d $NEW 2>>$LOG || refuse "The update was not installed: the file is damaged. Please copy it again."
+cd $NEW
+sha256sum -c -s SHA256SUMS && grep -q ' zImage$' SHA256SUMS && grep -q ' model-s.dtb$' SHA256SUMS && grep -q ' version.txt$' SHA256SUMS ||
+	refuse "The update was not installed: the file is damaged. Please copy it again."
+[ "$(sed -n 's/^board=//p' version.txt)" = trimui-model-s ] || refuse "The update was not installed: it is for another device."
+VERSION=$(sed -n 's/^version=//p' version.txt)
+
+say "Installing RetroPod $VERSION. Please leave it switched on ..."
+mkdir -p $SYS/cores
+for f in $SYS/cores/*; do [ -f cores/"${f##*/}" ] || rm -f "$f"; done
+sync	# the unpacked files are on the card before the first one is used
+for f in cores/*; do mv -f "$f" $SYS/cores/; done
+[ -f "READ ME.txt" ] && mv -f "READ ME.txt" $SYS/
+sync
+# The kernel holds all the rest of RetroPod. The one before it stays, in case the new one does not start
+cmp -s zImage $SYS/zImage || cp $SYS/zImage $SYS/zImage.old; sync
+mv -f model-s.dtb zImage version.txt $SYS/ || { finish "exchange failed"; echo "The update could not be written. RetroPod tries again at the next start." >/tmp/retropod.error; exit 1; }
+sync
+finish "updated to $VERSION"
+mkdir -p "$GAMES/.retropod"
+echo "RetroPod is now version $VERSION." >"$GAMES/.retropod/message.txt"
+rm -f "$ZIP"; sync
+say "Restarting. If nothing happens, switch off and on again."
+sleep 2
+umount $GAMES $SYS; sync
+reboot -f
+sleep 20

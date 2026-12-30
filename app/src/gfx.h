@@ -33,6 +33,7 @@ void gfx_sprite(canvas_t *c, const tex_t *t, float cx, float cy, float scale, in
 /* A picture without gaps between its rows, stretched to any size */
 void gfx_picture(const uint16_t *px, int pw, int ph, float x, float y, float w, float h);
 void gfx_round(canvas_t *c, int x, int y, int w, int h, int r, uint16_t color, int alpha);
+int hint(int x, int y, const char *key, const char *what, uint16_t accent, int alpha);
 void gfx_fade(uint16_t color, int alpha);
 void gfx_span(uint16_t *d, int n, uint16_t color, uint32_t t);	/* n pixels towards one colour, t 0..32 */
 /* A copy of the screen as seen through frosted glass */

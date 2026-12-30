@@ -66,6 +66,8 @@ and are in `board/trimui-model-s/linux/drivers/video/fbdev/trimuifb.c`. ID regis
 | Boot from SD, buttons, USB serial shell | CPU at 720 MHz under our kernel |
 | ILI9342 display, page flipping, backlight | Panel at 59.7 Hz (stock: 62.7 Hz) |
 | Speaker | GC9308 panel version |
+| | USB drive (mass storage gadget), and changing the USB function while running |
+| | Restart by software (watchdog) after an update |
 
 ## Open
 

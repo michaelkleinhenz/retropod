@@ -17,6 +17,8 @@ one shelf with all your games, whatever console they came from.
   games one by one; after four minutes it goes dark to save the battery
 - Just switch it off in the middle of a game. After the next start RetroPod offers to
   continue where you left off
+- Connect a computer with a USB cable and the card shows up there as a drive, to add games or
+  to update RetroPod
 - In every game, **Menu** opens save states, scaling, volume, brightness and quit
 
 ## Buttons
@@ -52,6 +54,19 @@ surprise and **Menu** opens the settings. Favorites and the filter are kept on t
 Both are FAT32 and open on any computer. `GAMES` is there right after flashing, with
 about 250 MB, and grows to the whole card (up to 32 GB) when the device first starts.
 
+## Over USB
+
+1. Connect the device to a computer while the shelf is on the screen, and answer the question with
+   **A**. Later, "Connect to a computer" in the settings does the same.
+2. The drive `GAMES` appears on the computer. Copy files, edit `games.yaml` or run `tools/addgame.py`,
+   as with the card in a card reader.
+3. Eject the drive on the computer. RetroPod goes back to the shelf with the new games.
+
+**To update RetroPod**, copy `retropod-update.zip` onto `GAMES` and eject it. RetroPod checks the file,
+installs it and restarts. This also works with a card reader; the update then happens at the
+next start. The kernel from before stays on `SYSTEM` as `zImage.old`: should a new version not start,
+rename it to `zImage` in a card reader. U-Boot is not part of an update.
+
 ## Games
 
 Games are described in `games.yaml`; see `demo/card/README.txt`. `type` is one of these:
@@ -66,7 +81,6 @@ Games are described in `games.yaml`; see `demo/card/README.txt`. `type` is one o
 | `GENESIS`, `SMS`, `GG` | .md, .sms, .gg | [PicoDrive](https://github.com/libretro/picodrive) |
 | `TG16` | .pce | [Beetle PCE Fast](https://github.com/libretro/beetle-pce-fast-libretro) |
 | `NEOGEO` | .zip | `cores/neogeo`, built on [GnGeo](https://github.com/dciabrin/gngeo) |
-
 | `PICO8` | .p8.png, .p8 | `cores/pico8`, built on [FAKE-08](https://github.com/jtothebell/fake-08) |
 
 SNES games with an additional processor in the cartridge (such as Super FX) may be too slow.
@@ -165,7 +179,7 @@ Built-in ones are in `app/systems.yaml`. Menu, save states and scaling come with
 
 On Ubuntu 24.04 with `g++ gcc-arm-linux-gnueabi libc6-dev-armel-cross gcc-arm-none-eabi
 flex bison bc swig libssl-dev libgnutls28-dev python3-dev python3-setuptools
-device-tree-compiler mtools dosfstools fdisk g++-arm-linux-gnueabi unzip`. Unpack into one folder: `linux-6.18.71`,
+device-tree-compiler mtools dosfstools fdisk g++-arm-linux-gnueabi zip unzip`. Unpack into one folder: `linux-6.18.71`,
 `u-boot-2026.07`, `busybox-1_36_1`, `tinyalsa-2.0.0`, and clones of `stb`, `libyaml`,
 `gpsp`, `picodrive` (with submodules), `beetle-pce-fast-libretro`, `gambatte-libretro`,
 `libretro-fceumm`, `snes9x2005`, `snes9x2002` `gngeo` (dciabrin's) and
@@ -173,8 +187,8 @@ device-tree-compiler mtools dosfstools fdisk g++-arm-linux-gnueabi unzip`. Unpac
 
     scripts/build.sh FOLDER
 
-The result is `FOLDER/out/retropod.img`. To update a card, copy `zImage`,
-`model-s.dtb` and `cores` from the same place onto `SYSTEM`.
+The results are `FOLDER/out/retropod.img` for a new card and `FOLDER/out/retropod-update.zip` for one
+that has RetroPod already. Commit first: the version is the date and number of the last commit.
 
 `make -C app HOST=1 ...` builds launcher and player for the development machine.
 
@@ -187,7 +201,7 @@ overwritten in turn, so one of them is always complete. Quitting a game in its m
 
 ## Troubleshooting
 
-- Service shell over USB-C: `screen /dev/ttyACM0`
+- Service shell over USB-C: `screen /dev/ttyACM0`. It is away while the card is shown as a drive
 - `.retropod/log.txt` on the `GAMES` partition, written when a game ends
 - The same file says how smoothly the shelf moves ("frames per second while moving")
 - Hold **Select** while switching on for the hardware tests

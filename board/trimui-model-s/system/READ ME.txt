@@ -1,4 +1,7 @@
 This is the RetroPod system. Your games go on the other drive, GAMES.
 
-To update RetroPod, copy the files of a new version over the ones here:
-zImage, model-s.dtb and the folder "cores".
+To update RetroPod, copy retropod-update.zip onto GAMES, not here. It is
+installed at the next start.
+
+If a new version does not start: delete zImage here and rename zImage.old
+to zImage.

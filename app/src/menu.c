@@ -5,8 +5,8 @@
 #include "gfx.h"
 #include "menu.h"
 
-enum { SHOW, CONTINUE, SAVE, LOAD, SCALING, SMOOTH, VOLUME, BRIGHTNESS, BUTTONS, QUIT };
-static const char *label[] = { "Show", "Continue", "Save state", "Load state", "Scaling", "Smoothing", "Volume", "Brightness", "Set up buttons", "Quit game" };
+enum { SHOW, CONTINUE, SAVE, LOAD, SCALING, SMOOTH, VOLUME, BRIGHTNESS, USB, BUTTONS, QUIT };
+static const char *label[] = { "Show", "Continue", "Save state", "Load state", "Scaling", "Smoothing", "Volume", "Brightness", "Connect to a computer", "Set up buttons", "Quit game" };
 static const char *show_name[] = { "All games", "Favorites" };
 static const char *scale_name[] = { "Fit", "Full screen", "Original" };
 #define ROW 24
@@ -34,6 +34,7 @@ bool menu_run(const menu_t *m)
 	if (m->save) { items[n++] = CONTINUE; items[n++] = SAVE; items[n++] = LOAD; items[n++] = SCALING; items[n++] = SMOOTH; }
 	if (m->filter) items[n++] = SHOW;
 	items[n++] = VOLUME; items[n++] = BRIGHTNESS;
+	if (m->usb) items[n++] = USB;
 	if (m->buttons) items[n++] = BUTTONS;
 	if (m->save) items[n++] = QUIT;
 	prepare(m);
@@ -118,6 +119,7 @@ bool menu_run(const menu_t *m)
 			if (it == CONTINUE) leaving = true;
 			if (it == SAVE) { snprintf(note, sizeof(note), m->save(slot) ? "Saved" : "Could not save"); thumb_slot = -1; }
 			if (it == LOAD) { if (m->load(slot)) leaving = true; else snprintf(note, sizeof(note), filled ? "Could not load" : "Nothing saved"); }
+			if (it == USB) { settings_save(); m->usb(); before = now(); }
 			if (it == BUTTONS) { m->buttons(); before = now(); }
 			if (it == SCALING) { settings.scaling = (settings.scaling + 1) % SCALE_COUNT; again = true; }
 			if (it == SMOOTH) { settings.smooth = !settings.smooth; again = true; }

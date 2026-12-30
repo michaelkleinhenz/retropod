@@ -569,7 +569,7 @@ int main(int argc, char **argv)
 	display_refresh((int)(av.timing.fps * 1000 + 0.5));
 
 	const char *accent = getenv("RETROPOD_ACCENT");
-	menu_t menu = { argv[4], accent ? atoi(accent) : 0, render_frame, false, 0, state_save, state_load, state_thumb };
+	menu_t menu = { .title = argv[4], .accent = accent ? atoi(accent) : 0, .render = render_frame, .save = state_save, .load = state_load, .thumb = state_thumb };
 	state_size = core.serialize_size();
 	for (int i = 0; i < noptions; i++)
 		if (!strcmp(options[i], "retropod_continue=1") && state_size && continue_snapshot()) wait_for_player(menu.accent ? menu.accent : RGB(255, 176, 46));

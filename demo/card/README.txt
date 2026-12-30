@@ -30,6 +30,11 @@ Add a game
   PICO-8 carts work as .p8.png or .p8. A .p8.png needs no box picture: it is one.
   If a SNES game stutters, try the type SNES-LIGHT.
 
+Over USB
+  Connect the device to a computer while it shows your games, and press A. This
+  drive appears on the computer. Eject it there when you are done.
+  To update RetroPod, copy retropod-update.zip onto this drive.
+
 Buttons
   A is the lower, B the right, X the left and Y the upper button. RetroPod asks
   for them once. "Set up buttons" in the settings asks again.

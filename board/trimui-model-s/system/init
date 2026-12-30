@@ -17,19 +17,8 @@ say() { echo "$*" >>$LOG; echo "$*" >/tmp/retropod.status; }
 TEST=; UI=
 if fbtest --select-held; then TEST=1; else retropod --boot $GAMES >/dev/null 2>>$LOG & UI=$!; fi
 
-# Service shell over USB-C: screen /dev/ttyACM0
-G=/sys/kernel/config/usb_gadget/g1
-mkdir -p $G && (
-	cd $G
-	echo 0x1d6b >idVendor; echo 0x0104 >idProduct
-	mkdir -p strings/0x409 configs/c.1/strings/0x409 functions/acm.0
-	echo RetroPod >strings/0x409/manufacturer
-	echo "RetroPod" >strings/0x409/product
-	echo 0001 >strings/0x409/serialnumber
-	echo ACM >configs/c.1/strings/0x409/configuration
-	ln -s functions/acm.0 configs/c.1/
-	ls /sys/class/udc | head -n 1 >UDC
-)
+# Service shell over USB-C: screen /dev/ttyACM0. The shelf can show the card as a drive instead
+usbdrive shell 2>>$LOG
 while :; do [ -c /dev/ttyGS0 ] && setsid sh -c 'exec sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done &
 while :; do setsid cttyhack sh -l; sleep 1; done &
 
@@ -40,14 +29,14 @@ CARD=/dev/mmcblk0 P=/dev/mmcblk0p
 [ -b $CARD ] || { CARD=/dev/vda P=/dev/vda; }
 i=0
 while [ ! -b ${P}1 ] && [ $i -lt 20 ]; do usleep 100000; i=$((i + 1)); done
-echo "CARD=$CARD P=$P" >/tmp/card
+OPT=utf8,flush,noatime,iocharset=iso8859-1
+echo "CARD=$CARD P=$P OPT=$OPT" >/tmp/card
 
 if [ -n "$TEST" ]; then
 	(sleep 5; savelog) >/dev/null 2>&1 &
 	exec fbtest
 fi
 
-OPT=utf8,flush,noatime,iocharset=iso8859-1
 mount_games() { mount -t vfat -o $OPT ${P}2 $GAMES 2>>$LOG; }
 # Must run before anything is mounted: it may change the partition table
 gamespart $CARD >>$LOG 2>&1
@@ -60,7 +49,12 @@ fi
 mount -t vfat -o ro ${P}1 /system 2>>$LOG
 mountpoint -q $GAMES || mount_games || say "The GAMES partition cannot be read."
 
-uname -r >>$LOG
+# An update that was copied onto the GAMES drive, over USB or with a card reader. Restarts if it worked
+update $GAMES
+M=$GAMES/.retropod/message.txt
+[ -f $M ] && mv $M /tmp/retropod.error
+
+{ cat /etc/retropod/version; uname -r; } >>$LOG
 dmesg | grep -iE "error|fail|warn" >>$LOG
 : >/tmp/retropod.ready
 wait $UI

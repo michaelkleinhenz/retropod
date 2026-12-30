@@ -49,7 +49,9 @@ ${CROSS_COMPILE}gcc $CF "$BOARD/system/gamespart.c" -o "$ROOT/bin/gamespart"
 ${CROSS_COMPILE}strip "$ROOT/bin/gamespart"
 install -m 755 "$BOARD/system/soundtest" "$ROOT/bin/soundtest"
 install -m 755 "$BOARD/system/init" "$ROOT/init"
-install -m 755 "$BOARD/system/savelog" "$ROOT/bin/savelog"
+install -m 755 "$BOARD/system/savelog" "$BOARD/system/usbdrive" "$BOARD/system/update" "$ROOT/bin/"
+VERSION=$(git -C "$TOP" log -1 --format='%cd %h' --date=format:%Y-%m-%d 2>/dev/null || date +%Y-%m-%d)
+echo "$VERSION" >"$ROOT/etc/retropod/version"
 echo 'export PATH=/bin:/sbin; echo "RetroPod service shell. savelog writes a report to the card."' >"$ROOT/etc/profile"
 
 # Emulator cores. They stay on the card and are loaded from there.
@@ -119,6 +121,14 @@ make -s olddefconfig
 make -s $J zImage allwinner/suniv-f1c200s-trimui-model-s.dtb
 cp arch/arm/boot/zImage "$OUT/zImage"
 cp arch/arm/boot/dts/allwinner/suniv-f1c200s-trimui-model-s.dtb "$OUT/model-s.dtb"
+
+# The same as one file, which RetroPod installs itself when it finds it on the GAMES drive
+rm -rf "$W/update"; mkdir -p "$W/update"
+cp -r "$OUT/zImage" "$OUT/model-s.dtb" "$OUT/cores" "$BOARD/system/READ ME.txt" "$W/update/"
+printf 'board=trimui-model-s\nversion=%s\n' "$VERSION" >"$W/update/version.txt"
+cd "$W/update"
+find . -type f ! -name SHA256SUMS | sed 's|^\./||' | sort | tr '\n' '\0' | xargs -0 sha256sum >SHA256SUMS
+rm -f "$OUT/retropod-update.zip"; zip -q -r "$OUT/retropod-update.zip" .
 
 # SD image: U-Boot at 8 KiB, a 60 MiB system partition at 1 MiB, then GAMES,
 # which grows to the size of the card on first start
