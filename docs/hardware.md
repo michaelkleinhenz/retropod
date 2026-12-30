@@ -10,7 +10,7 @@ not yet confirmed.
 |---|---|
 | SoC | Allwinner F1C200s (sun3iw1p1), ARM926EJ-S, ARMv5TE, no FPU |
 | RAM | 64 MiB DDR1 at 156 MHz (PLL_DDR 0x90000c11) |
-| CPU clock | 720 MHz under stock MainUI (PLL_CPU 0x90001d00) |
+| CPU clock | 720 MHz under stock MainUI (PLL_CPU 0x90001d00). U-Boot leaves it at 408 MHz. MinUI calls 864 MHz "highest stable" |
 | Bus clocks | AHB 200 MHz, APB 100 MHz, PLL_PERIPH 600 MHz |
 | Console | UART1, PA2 TX / PA3 RX, 115200 8N1 |
 | SD | mmc0, PF0-PF5, 4 bit, 50 MHz, card detect PE3 active low |

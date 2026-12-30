@@ -65,6 +65,7 @@ static void leave(const char *error)
 	}
 	display_refresh(0);
 #ifndef HOST
+	cpu_fast(false);
 	sys_text(GOVERNOR, "ondemand");
 	snprintf(path, sizeof(path), "%s/.retropod/log.txt", games_dir);
 	if ((log = read_file(LOG, &len))) write_file(path, log, len);
@@ -77,7 +78,7 @@ static void leave(const char *error)
 static uint16_t *frame; static int fw, fh;	/* copy of the last frame, for menu and thumbnails */
 static size_t frame_size;
 static const void *core_px; static size_t core_pitch;	/* last frame as the core delivered it */
-static int clear_left;
+static int clear_left, shown;
 
 static struct { int sw, sh, scaling, smooth, dx, dy, dw, dh, ox, oy; } geo;
 static uint16_t sx[SCREEN_W], sy[SCREEN_H];
@@ -192,8 +193,12 @@ static void video(const void *data, unsigned w, unsigned h, size_t pitch)
 	uint16_t *back = display_back();
 	if (clear_left) { clear(back, display_stride); clear_left--; }
 	scale(px, pitch / 2, back, display_stride);
+	/* Wait for the display only when ahead. A frame that has taken a little too long would otherwise
+	 * wait for almost another whole one, and a game that needs 17 ms ran at half the speed.
+	 * Without waiting, the picture still changes between two refreshes: there are three buffers. */
 	int f = audio_fill();
-	display_flip(f < 0 || f > 25);	/* behind schedule: do not wait for the display */
+	display_flip(f < 0 || f > 45);
+	shown++;
 }
 
 static void keep_frame(void)
@@ -524,6 +529,19 @@ static void limit_memory(void)
 		setrlimit(RLIMIT_DATA, &r);
 	}
 }
+/* Measured, not asked: a loop of 4 cycles on this processor */
+static int cpu_mhz(void)
+{
+	double best = 1;
+	cpu_fast(settings.speed);
+	for (int i = 0; i < 4; i++) {
+		unsigned n = 1000000; double t = now();
+		__asm__ volatile("1: subs %0, %0, #1\n bne 1b" : "+r"(n) : : "cc");
+		t = now() - t;
+		if (t < best) best = t;
+	}
+	return (int)(4 / best + 0.5);
+}
 static void release_reserve(void) { struct rlimit r; if (!getrlimit(RLIMIT_DATA, &r)) { r.rlim_cur = r.rlim_max; setrlimit(RLIMIT_DATA, &r); } }
 #endif
 
@@ -543,11 +561,15 @@ int main(int argc, char **argv)
 	snprintf(save_base, sizeof(save_base), "%s/saves", games_dir); mkdir(save_base, 0755);
 	snprintf(save_base, sizeof(save_base), "%s/saves/%s", games_dir, name);
 	adopt_old_saves();
+	settings_for_game(games_dir, name);
 
 	load_core(argv[2]);
 #ifndef HOST
 	limit_memory();
 	sys_text(GOVERNOR, "performance");
+#endif
+#ifndef HOST
+	fprintf(stderr, "processor: %d MHz%s\n", cpu_mhz(), settings.speed ? ", fast" : "");
 #endif
 	core.get_system_info(&info);
 	core.set_environment(environment);
@@ -587,7 +609,7 @@ int main(int argc, char **argv)
 			bool quit = menu_run(&menu);
 			in_menu = false;
 			if (quit) break;
-			held = 0; geo.sw = 0; next = now(); stats = next + 10; frames = low = 0;
+			held = 0; geo.sw = 0; next = now(); stats = next + 10; frames = low = shown = 0;
 			settings_apply();
 			played = true;	/* the menu may have loaded a state */
 		}
@@ -606,7 +628,7 @@ int main(int argc, char **argv)
 		}
 		if (t >= second) { second = t + 1; if (sram_check(false)) overdue = true; }
 		snapshot_check();
-		if (t >= stats) { fprintf(stderr, "%.1f frames per second, sound buffer %d %%, %d frames behind\n", frames / (t - stats + 10), f, low); stats = t + 10; frames = low = 0; }
+		if (t >= stats) { fprintf(stderr, "%.1f frames per second, %.1f shown, sound buffer %d %%, %d frames behind\n", frames / (t - stats + 10), shown / (t - stats + 10), f, low); stats = t + 10; frames = low = shown = 0; }
 	}
 	sram_check(true);
 	audio_close();

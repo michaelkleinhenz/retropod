@@ -5,11 +5,10 @@
 #include "gfx.h"
 #include "menu.h"
 
-enum { SHOW, CONTINUE, SAVE, LOAD, SCALING, SMOOTH, VOLUME, BRIGHTNESS, USB, BUTTONS, QUIT };
-static const char *label[] = { "Show", "Continue", "Save state", "Load state", "Scaling", "Smoothing", "Volume", "Brightness", "Connect to a computer", "Set up buttons", "Quit game" };
+enum { SHOW, CONTINUE, SAVE, LOAD, SCALING, SMOOTH, VOLUME, BRIGHTNESS, SPEED, USB, BUTTONS, QUIT };
+static const char *label[] = { "Show", "Continue", "Save state", "Load state", "Scaling", "Smoothing", "Volume", "Brightness", "Speed", "Connect to a computer", "Set up buttons", "Quit game" };
 static const char *show_name[] = { "All games", "Favorites" };
 static const char *scale_name[] = { "Fit", "Full screen", "Original" };
-#define ROW 24
 #define PANEL 196
 
 static int slot;	/* stays the same while the game runs */
@@ -25,23 +24,26 @@ static void prepare(const menu_t *m)
 bool menu_run(const menu_t *m)
 {
 	static uint16_t thumb[THUMB_W * THUMB_H];
-	int items[8], n = 0, sel = 0, thumb_slot = -1;
+	const int ROW = m->save ? 21 : 24;	/* a game has more of them */
+	int items[12], n = 0, sel = 0, thumb_slot = -1;
 	bool filled = false, sure = false, quit = false, leaving = false;
 	float open = 0, bar = 0, dim = 0, kick = 0, side = 0; double before = now();
 	uint16_t accent = m->accent ? m->accent : RGB(255, 176, 46);
 	char note[48] = "";
 
-	if (m->save) { items[n++] = CONTINUE; items[n++] = SAVE; items[n++] = LOAD; items[n++] = SCALING; items[n++] = SMOOTH; }
+	if (m->save) { items[n++] = CONTINUE; items[n++] = SAVE; items[n++] = LOAD; }
 	if (m->filter) items[n++] = SHOW;
+	items[n++] = SCALING; items[n++] = SMOOTH;
 	items[n++] = VOLUME; items[n++] = BRIGHTNESS;
+	if (m->save) items[n++] = SPEED;
 	if (m->usb) items[n++] = USB;
 	if (m->buttons) items[n++] = BUTTONS;
 	if (m->save) items[n++] = QUIT;
 	prepare(m);
 
 	for (;;) {
-		int it = items[sel], y0 = m->save ? 62 : 100;
-		bool preview = it == SCALING || it == SMOOTH, slots = it == SAVE || it == LOAD;
+		int it = items[sel], y0 = m->save ? 58 : 68;
+		bool preview = m->save && (it == SCALING || it == SMOOTH), slots = it == SAVE || it == LOAD;
 		double t = now();
 		float dt = clampf((float)(t - before), 0, 0.05f);
 		before = t;
@@ -59,7 +61,7 @@ bool menu_run(const menu_t *m)
 		else if (dim > 0) gfx_fade(0, (int)(120 * dim * k));
 		for (y = 0; y < SCREEN_H && left > -PANEL; y++) memcpy(screen.px + y * SCREEN_W, glass + y * SCREEN_W - left, (PANEL + left) * 2);
 		shade(&screen, PANEL + left - 1, 0, 1, SCREEN_H, accent, 150);
-		text_wrap(&screen, FONT_TITLE, 19, left + 16, m->save ? 30 : 66, 18, PANEL - 28, 1, 0, C_TEXT, m->title);
+		text_wrap(&screen, FONT_TITLE, 19, left + 16, m->save ? 30 : 36, 18, PANEL - 28, 1, 0, C_TEXT, m->title);
 
 		float bend = 1 - fabsf(sel - bar) * 0.10f;	/* the marker stretches while it moves */
 		gfx_round(&screen, left + 8, (int)(y0 + bar * ROW + 0.5f) - 17, PANEL - 16, (int)(ROW * (2 - clampf(bend, 0.8f, 1))), 7, accent, 256);
@@ -77,6 +79,7 @@ bool menu_run(const menu_t *m)
 			}
 			if (row == SCALING) snprintf(v, sizeof(v), "%s", scale_name[settings.scaling]);
 			if (row == SHOW) snprintf(v, sizeof(v), "%s", show_name[settings.filter]);
+			if (row == SPEED) snprintf(v, sizeof(v), "%s", settings.speed ? "Fast" : "Normal");
 			if (row == SMOOTH) snprintf(v, sizeof(v), "%s", settings.smooth ? "On" : "Off");
 			if (row == VOLUME || row == BRIGHTNESS) {
 				int level = row == VOLUME ? settings.volume : settings.brightness;
@@ -84,6 +87,7 @@ bool menu_run(const menu_t *m)
 			}
 			if (*v) text(&screen, FONT_BOLD, 15, vx, y, ink, v);
 		}
+		if (!m->save) text_wrap(&screen, FONT_TEXT, 13, left + 16, 236, 14, PANEL - 24, 1, 0, C_DIM, "A game can have its own");
 		if (side > 0 && m->thumb) {
 			if (thumb_slot != slot) { filled = m->thumb(slot, thumb); thumb_slot = slot; }
 			int x = PANEL + 8 + (int)((1 - ease_out(side) * k) * 130), h = THUMB_H;
@@ -111,6 +115,7 @@ bool menu_run(const menu_t *m)
 			case SHOW: settings.filter = (settings.filter + dir + SHOW_COUNT) % SHOW_COUNT; break;
 			case SCALING: settings.scaling = (settings.scaling + dir + SCALE_COUNT) % SCALE_COUNT; again = true; break;
 			case SMOOTH: settings.smooth = !settings.smooth; again = true; break;
+			case SPEED: settings.speed = !settings.speed; settings_apply(); break;
 			case VOLUME: if (settings.volume + dir >= 0 && settings.volume + dir <= 10) settings.volume += dir; settings_apply(); break;
 			case BRIGHTNESS: if (settings.brightness + dir >= 1 && settings.brightness + dir <= 10) settings.brightness += dir; settings_apply(); break;
 		}
@@ -119,6 +124,7 @@ bool menu_run(const menu_t *m)
 			if (it == CONTINUE) leaving = true;
 			if (it == SAVE) { snprintf(note, sizeof(note), m->save(slot) ? "Saved" : "Could not save"); thumb_slot = -1; }
 			if (it == LOAD) { if (m->load(slot)) leaving = true; else snprintf(note, sizeof(note), filled ? "Could not load" : "Nothing saved"); }
+			if (it == SPEED) { settings.speed = !settings.speed; settings_apply(); }
 			if (it == USB) { settings_save(); m->usb(); before = now(); }
 			if (it == BUTTONS) { m->buttons(); before = now(); }
 			if (it == SCALING) { settings.scaling = (settings.scaling + 1) % SCALE_COUNT; again = true; }

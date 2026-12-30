@@ -686,6 +686,7 @@ int main(int argc, char **argv)
 	if (!display_open()) { fprintf(stderr, "no display\n"); return 1; }
 	input_open();
 	display_refresh(0);
+	cpu_fast(false);
 	governor("performance");
 	if (usb) {
 		usb_run(dir);

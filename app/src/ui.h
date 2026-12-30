@@ -47,11 +47,15 @@ int text_wrap(canvas_t *c, int font, int size, int x, int y, int line_h, int max
 /* ---- settings kept on the card ---- */
 enum { SCALE_FIT, SCALE_FULL, SCALE_ORIGINAL, SCALE_COUNT };
 enum { SHOW_ALL, SHOW_FAVORITES, SHOW_COUNT };
-typedef struct { int scaling, smooth, volume, brightness; int face[4]; bool face_known; int filter; } settings_t;	/* filter: which games the shelf shows; face: codes of A, B, X, Y */
+typedef struct { int scaling, smooth, volume, brightness, speed; int face[4]; bool face_known; int filter; } settings_t;	/* filter: which games the shelf shows; face: codes of A, B, X, Y */
 extern settings_t settings;
 void settings_load(const char *games_dir);
+/* From here on this is about one game: what is changed belongs to it alone, and what it has not
+ * changed follows the settings of the shelf. name: the game's file */
+void settings_for_game(const char *games_dir, const char *name);
 void settings_save(void);
-void settings_apply(void);	/* volume and brightness */
+void settings_apply(void);	/* volume, brightness and, in a game, speed */
+void cpu_fast(bool on);
 bool write_file(const char *path, const void *data, size_t len);	/* safe against power loss */
 void *read_file(const char *path, size_t *len);
 

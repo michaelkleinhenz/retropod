@@ -45,6 +45,12 @@
 			opp-hz = /bits/ 64 <720000000>;
 			clock-latency-ns = <300000>;
 		};
+		/* "Highest stable" in MinUI for this device. Only with cpufreq/boost, for games set to "Fast" */
+		opp-864000000 {
+			opp-hz = /bits/ 64 <864000000>;
+			clock-latency-ns = <300000>;
+			turbo-mode;
+		};
 	};
 
 	display@1c0c000 {

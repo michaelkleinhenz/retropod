@@ -55,6 +55,8 @@ echo "$VERSION" >"$ROOT/etc/retropod/version"
 echo 'export PATH=/bin:/sbin; echo "RetroPod service shell. savelog writes a report to the card."' >"$ROOT/etc/profile"
 
 # Emulator cores. They stay on the card and are loaded from there.
+patch -d "$W/$GPSP" -p1 -N -r - -s <"$TOP/cores/gpsp/rom-cache.patch" >/dev/null || true
+grep -q 'rom_cache_size = gamepak_size' "$W/$GPSP/cpu_threaded.c"
 make -s -C "$W/$GPSP" platform=miyoo CC=${CROSS_COMPILE}gcc AR=${CROSS_COMPILE}ar $J \
 	SHARED="-shared -Wl,--version-script=link.T -Wl,--no-undefined" 2>/dev/null
 [ -f "$W/$PICODRIVE/cpu/cyclone/Cyclone.s" ] || # 68000 core in ARM assembler, written by a generator that runs here

@@ -396,8 +396,17 @@ bool write_file(const char *path, const void *data, size_t len)
 }
 
 /* KEY_LEFTCTRL, KEY_LEFTALT, KEY_SPACE, KEY_LEFTSHIFT: only a first guess, see face_known */
-settings_t settings = { SCALE_FIT, 1, 7, 6, { 29, 56, 57, 42 }, false, SHOW_ALL };
+settings_t settings = { SCALE_FIT, 1, 7, 6, 0, { 29, 56, 57, 42 }, false, SHOW_ALL };
 static char settings_path[512];
+
+/* What a game can have of its own */
+static const struct { const char *name; int *value, lo, hi; } own[] = {
+	{ "scaling", &settings.scaling, 0, SCALE_COUNT - 1 }, { "smooth", &settings.smooth, 0, 1 }, { "volume", &settings.volume, 0, 10 },
+	{ "brightness", &settings.brightness, 1, 10 }, { "speed", &settings.speed, 0, 1 },
+};
+enum { OWN = sizeof(own) / sizeof(own[0]) };
+static char game_path[600];	/* empty: the settings of the shelf */
+static bool is_own[OWN]; static int seen[OWN];
 
 static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -420,12 +429,55 @@ void settings_load(const char *games_dir)
 	}
 	free(d);
 }
+
+/* "name=value" at the start of a line */
+static bool setting(const char *text, const char *name, int *v)
+{
+	size_t n = strlen(name);
+	for (const char *p = text; p; p = (p = strchr(p, '\n')) ? p + 1 : 0)
+		if (!strncmp(p, name, n) && p[n] == '=') { *v = atoi(p + n + 1); return true; }
+	return false;
+}
+
+void settings_for_game(const char *games_dir, const char *name)
+{
+	int v;
+	snprintf(game_path, sizeof(game_path), "%s/.retropod/games", games_dir);
+	mkdir(game_path, 0755);
+	snprintf(game_path, sizeof(game_path), "%s/.retropod/games/%s.txt", games_dir, name);
+	char *d = read_file(game_path, 0);
+	for (int i = 0; i < OWN; i++) {
+		is_own[i] = d && setting(d, own[i].name, &v);
+		if (is_own[i]) *own[i].value = clamp(v, own[i].lo, own[i].hi);
+		seen[i] = *own[i].value;
+	}
+	free(d);
+}
+
+static void game_settings_save(void)
+{
+	char b[200]; int n = 0; bool changed = false;
+	for (int i = 0; i < OWN; i++) {
+		if (*own[i].value != seen[i]) { is_own[i] = changed = true; seen[i] = *own[i].value; }
+		if (is_own[i]) n += snprintf(b + n, sizeof(b) - n, "%s=%d\n", own[i].name, *own[i].value);
+	}
+	if (changed) write_file(game_path, b, n);
+}
+
 void settings_save(void)
 {
 	char b[200];
+	if (*game_path) { game_settings_save(); return; }
 	int n = snprintf(b, sizeof(b), "scaling=%d\nsmooth=%d\nvolume=%d\nbrightness=%d\nfilter=%d\n",
 			 settings.scaling, settings.smooth, settings.volume, settings.brightness, settings.filter);
 	if (settings.face_known) n += snprintf(b + n, sizeof(b) - n, "buttons=%d,%d,%d,%d\n", settings.face[0], settings.face[1], settings.face[2], settings.face[3]);
 	write_file(settings_path, b, n);
 }
-void settings_apply(void) { display_brightness(settings.brightness); audio_volume(settings.volume); }
+void settings_apply(void)
+{
+	display_brightness(settings.brightness);
+	audio_volume(settings.volume);
+	if (*game_path) cpu_fast(settings.speed);
+}
+/* 864 instead of 720 MHz. The kernel does not go there unless it is told that it may. */
+void cpu_fast(bool on) { sys_write("/sys/devices/system/cpu/cpufreq/boost", on); }

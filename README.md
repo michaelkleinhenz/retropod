@@ -19,7 +19,8 @@ one shelf with all your games, whatever console they came from.
   continue where you left off
 - Connect a computer with a USB cable and the card shows up there as a drive, to add games or
   to update RetroPod
-- In every game, **Menu** opens save states, scaling, volume, brightness and quit
+- In every game, **Menu** opens save states, scaling, volume, brightness, speed and quit. What you
+  change there belongs to that game alone
 
 ## Buttons
 
@@ -41,7 +42,9 @@ RetroPod asks for the four once, on its first start; "Set up buttons" in the set
 
 On the shelf **Up** switches between all games and your favorites, **Select** picks a
 surprise and **Menu** opens the settings. Favorites and the filter are kept on the card
-(`.retropod/favorites.txt`, one game file per line). `buttons` in
+(`.retropod/favorites.txt`, one game file per line).
+The settings of the shelf count for every game that has none of its own. A game's own ones are in
+`.retropod/games`, in a text file named after the game; delete it to go back. `buttons` in
 `systems.yaml` changes the assignment for an emulator.
 
 ## The card
@@ -166,6 +169,7 @@ Built-in ones are in `app/systems.yaml`. Menu, save states and scaling come with
 | `app/` | Startup picture, shelf, player with in-game menu |
 | `board/trimui-model-s/` | Device tree, display driver, kernel and U-Boot settings, startup |
 | `cores/neogeo/` | The Neo Geo emulator: GnGeo's machine as a libretro core that reads games from the card |
+| `cores/gpsp/` | A change to the GBA emulator: more room for translated code when the game leaves enough memory |
 | `cores/pico8/` | The PICO-8 player: FAKE-08 with sound in whole numbers, for a processor without floating point |
 | `demo/card/` | The files a new card starts with. It has no games |
 | `demo/starfall/` | A small GBA test game. It is not part of the image |
@@ -191,6 +195,15 @@ The results are `FOLDER/out/retropod.img` for a new card and `FOLDER/out/retropo
 that has RetroPod already. Commit first: the version is the date and number of the last commit.
 
 `make -C app HOST=1 ...` builds launcher and player for the development machine.
+
+## When a game stutters
+
+- Set **Speed** in the game's menu to "Fast". The processor then runs at 864 instead of 720 MHz. That is
+  the highest stable speed according to [MinUI](https://github.com/shauninman/MinUI-Legacy-Trimui-Model-S)
+  for the same device, but it is beyond what the stock firmware uses, needs more battery, and not every
+  chip has to manage it. Should a game crash with it, delete its file in `.retropod/games`.
+- **Smoothing** off and **Scaling** "Original" save a little work, too.
+- Frames are left out before the sound breaks up. `.retropod/log.txt` has the numbers for every ten seconds.
 
 ## Switching off
 

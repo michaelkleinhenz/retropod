@@ -44,7 +44,8 @@ Buttons
                 the favorites, L and R jump, Select picks a surprise,
                 Menu has the settings
   In details    Up and Down scroll, L and R turn the box, B goes back
-  In a game     Menu opens save states, scaling, volume and quit. You can also
+  In a game     Menu opens save states, scaling, volume, speed and quit. What
+                you change there belongs to this game alone. You can also
                 just switch off: the next start offers to continue
 
   Inside games the letters are always the game's own:
@@ -64,4 +65,5 @@ Folders
   bios          neogeo.zip, for Neo Geo games
   cache         unpacked Neo Geo games. May be deleted at any time
   cores         optional: more emulators, see systems.yaml in the project
-  .retropod     settings, favorites, picture cache and log.txt for troubleshooting
+  .retropod     settings, also those of single games (folder "games"),
+                favorites, picture cache and log.txt for troubleshooting

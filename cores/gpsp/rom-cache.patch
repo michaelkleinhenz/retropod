@@ -1,0 +1,63 @@
+diff --git a/cpu_threaded.c b/cpu_threaded.c
+index 3783464..e427c55 100644
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -3202,6 +3202,10 @@ if (ram_region) {                                                             \
+   }                                                                           \
+ }                                                                             \
+ 
++/* RetroPod: large games leave little memory, so they get less room for translated
++ * code. What is not used of the cache costs nothing. */
++u32 rom_cache_size = 2 * 1024 * 1024;
++
+ /* Code outside the BIOS, RAM and ROM is not translated. Its entry in the ROM
+  * cache is only a branch to the interpreter with its PC, which is a constant:
+  * linking a branch to it must not change reg[PC] while another block is being
+@@ -3209,7 +3213,7 @@ if (ram_region) {                                                             \
+ #define translate_uncached_entry(type)                                        \
+   if (!pc_has_blocks(pc)) {                                                   \
+     translation_ptr = rom_translation_ptr;                                    \
+-    if (translation_ptr > rom_translation_cache + ROM_TRANSLATION_CACHE_SIZE  \
++    if (translation_ptr > rom_translation_cache + rom_cache_size              \
+                           - TRANSLATION_CACHE_LIMIT_THRESHOLD) {              \
+       translation_cache_full(false);                                          \
+       return false;                                                           \
+@@ -3258,7 +3262,7 @@ bool translate_block_arm(u32 pc, bool ram_region)
+   } else {
+     translation_ptr = rom_translation_ptr;
+     translation_cache_limit =
+-     rom_translation_cache + ROM_TRANSLATION_CACHE_SIZE -
++     rom_translation_cache + rom_cache_size -
+      TRANSLATION_CACHE_LIMIT_THRESHOLD;
+   }
+ 
+@@ -3428,7 +3432,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
+   } else {
+     translation_ptr = rom_translation_ptr;
+     translation_cache_limit = &rom_translation_cache[
+-       ROM_TRANSLATION_CACHE_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD];
++       rom_cache_size - TRANSLATION_CACHE_LIMIT_THRESHOLD];
+   }
+ 
+   block_code = translation_ptr;
+@@ -3689,6 +3693,7 @@ void flush_translation_cache_rom(void)
+ 
+ void init_dynarec_caches(void)
+ {
++  rom_cache_size = gamepak_size > 17 * 1024 * 1024 ? 2 * 1024 * 1024 : ROM_TRANSLATION_CACHE_SIZE;
+   /* Initialize caches so that we can start initalizing the emitter. */
+   link_blocks = true;
+   cache_full_count = 0;
+diff --git a/gpsp_config.h b/gpsp_config.h
+index 625f46e..7b2d575 100644
+--- a/gpsp_config.h
++++ b/gpsp_config.h
+@@ -13,7 +13,7 @@
+ 
+ /* Cache sizes and their config knobs */
+ #if defined(SMALL_TRANSLATION_CACHE)
+-  #define ROM_TRANSLATION_CACHE_SIZE (1024 * 1024 * 2)
++  #define ROM_TRANSLATION_CACHE_SIZE (1024 * 1024 * 8)
+   #define RAM_TRANSLATION_CACHE_SIZE (1024 * 384)
+ #else
+   #define ROM_TRANSLATION_CACHE_SIZE (1024 * 1024 * 10)
