@@ -1,4 +1,5 @@
-"""python3 tests/test_addgame.py: runs tools/addgame.py against a pretend ScreenScraper. Needs PyYAML."""
+"""python3 tests/test_addgame.py: runs tools/addgame.py against a pretend ScreenScraper
+and a pretend Skyscraper. Needs PyYAML."""
 import http.server
 import json
 import os
@@ -28,6 +29,40 @@ def content(path):
 def png(w, h):
     chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress((b'\0' + b'\x80' * (3 * w)) * h)) + chunk(b'IEND', b'')
+
+
+# Behaves like Skyscraper 3.21 as far as addgame.py sees it
+SKYSCRAPER = r'''#!%s
+import configparser, os, sys
+a = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+c = configparser.ConfigParser(interpolation=None)
+c.read(a['-c'])
+assert os.stat(a['-c']).st_mode & 0o77 == 0 and 'secret' not in ' '.join(sys.argv)
+assert a['-s'] == 'screenscraper' and os.listdir(a['-d']) == []
+rom, = os.listdir(a['-i'])
+size = os.path.getsize(os.path.join(a['-i'], rom))
+with open(os.environ['SEEN'], 'a') as f:
+    print(a['-p'], rom, size, c['main']['regionPrios'], c['main']['langPrios'], file=f)
+if c['screenscraper']['userCreds'] != r'"me:my+secret?\xe4b"'.replace('b"', r'\x62"'):
+    print('\x1b[0;31mScreenScraper login error! Please verify', c['screenscraper']['userCreds'])
+elif rom.startswith('Quota'):
+    print('Your daily ScreenScraper request limit has been reached, exiting nicely...')
+elif rom.startswith('Down'):
+    print('Retrying request with timeout of 60ds...')
+elif rom.startswith('Crash'):
+    print('Bummer! my+secret?\xe4b')
+    sys.exit(1)
+elif rom.startswith('Star Quest'):
+    os.makedirs(a['-d'] + '/covers/screenscraper')
+    with open(a['-d'] + '/covers/screenscraper/1', 'wb') as f:
+        f.write(b'\xff\xd8\xffjpeg')
+    with open(a['-d'] + '/db.xml', 'w', encoding='utf-8') as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?><resources>' + ''.join(
+            f'<resource id="1" type="{t}" source="screenscraper" timestamp="1">{v}</resource>' for t, v in (
+                ('title', 'Star Quest &amp;amp; "Friends"'), ('releasedate', '20020501'), ('publisher', 'Gr\xf6\xdfe GmbH'),
+                ('description', 'One\n\nTwo'), ('cover', 'covers/screenscraper/1'), ('wheel', 'wheels/none'))) + '</resources>')
+print('---- Resource gathering run completed! YAY! ----')
+'''
 
 
 class Server(http.server.BaseHTTPRequestHandler):
@@ -165,7 +200,6 @@ class AddGame(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn('refuses the login', r.stderr)
         self.assertNotIn('wrong', r.stderr)
-        self.assertIn('--setup', self.run_tool(f, SCREENSCRAPER_DEVPASSWORD='').stderr)
         self.assertIn('quota', self.run_tool(self.file('Quota.gba', b'q')).stderr)
         self.run_tool('--dry-run', f)
         self.assertEqual(os.listdir(self.card), ['games.yaml'])
@@ -182,6 +216,42 @@ class AddGame(unittest.TestCase):
             games = data['games'] if isinstance(data, dict) else data
             self.assertEqual(len(games), before + 1, text)
             self.assertEqual(games[-1]['rom'], 'roms/Star Quest.gba')
+
+    def skyscraper(self, *args, **env):
+        program, self.seen = os.path.join(self.tmp.name, 'Skyscraper'), os.path.join(self.tmp.name, 'seen')
+        with open(program, 'w', encoding='utf-8') as f:
+            f.write(SKYSCRAPER % sys.executable)
+        os.chmod(program, 0o700)
+        return self.run_tool(*args, **{'SCREENSCRAPER_DEVID': '', 'SCREENSCRAPER_DEVPASSWORD': '', 'SCREENSCRAPER_SSPASSWORD': 'my+secret?äb',
+                                       'SKYSCRAPER': program, 'SEEN': self.seen, 'PYTHONIOENCODING': 'utf-8', **env})
+
+    def test_account_only(self):
+        f = self.file('Star Quest (USA).agb', GBA)
+        r = self.skyscraper('--language', 'de', f, self.file('Star Quest.pce', PCE))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.games()[1], {'title': 'Star Quest & "Friends"', 'publisher': 'Größe GmbH', 'year': 2002, 'description': 'One\n\nTwo',
+                                           'box': 'art/star-quest-friends-gba-box.jpg', 'type': 'GBA', 'rom': 'roms/Star Quest (USA).agb'})
+        self.assertIn('no picture for: logo, screenshot', r.stdout)
+        self.assertEqual(content(self.seen).decode().splitlines(), [
+            f'gba Star Quest (USA).gba {len(GBA)} "us,eu,wor,ss,uk,jp" "de,en"', 'pcengine Star Quest.pce 8192 "eu,us,wor,ss,uk,jp" "de,en"'])
+        self.assertEqual(Server.seen, [])
+
+    def test_account_only_by_name(self):
+        r = self.skyscraper('--title', 'Star Quest', self.file('x.md', b'?'))
+        self.assertIn('found by its name', r.stdout)
+        self.assertEqual(self.games()[1]['rom'], 'roms/x.md')
+        self.assertTrue(content(self.seen).startswith(b'megadrive Star Quest.md 0 '))
+        self.assertEqual(self.skyscraper(self.file('Nothing.gba', b'zzz')).returncode, 1)
+
+    def test_account_only_trouble(self):
+        for name, env, text in (('Star Quest.gba', {'SCREENSCRAPER_SSPASSWORD': 'my+secret?no'}, 'refuses the login'), ('Quota.gba', {}, 'quota'),
+                                ('Down.gba', {}, 'cannot be reached'), ('Crash.gba', {}, 'Bummer! ***'), ('Star Quest.gba', {'SKYSCRAPER': '/nowhere'}, 'does not start'),
+                                ('Star Quest.gba', {'SKYSCRAPER': '', 'PATH': '/nowhere'}, 'releases'), ('Star Quest.gba', {'SCREENSCRAPER_SSID': ''}, '--setup')):
+            r = self.skyscraper(self.file(name, GBA), **env)
+            self.assertEqual(r.returncode, 2, r.stdout)
+            self.assertIn(text, r.stderr)
+            self.assertNotIn('secret', r.stdout + r.stderr)
+        self.assertEqual(os.listdir(self.card), ['games.yaml'])
 
 
 if __name__ == '__main__':

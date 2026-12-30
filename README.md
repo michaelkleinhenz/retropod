@@ -47,9 +47,15 @@ and adds the game, its pictures, texts and the YAML entry to the card:
     tools/addgame.py --setup                      # once
     tools/addgame.py "Some Game (Europe).gba" another.md
 
-It needs Python 3.8 and two logins: a developer login for the script, which you
-request in the ScreenScraper forum, and your own free account. They are stored on your
-computer only. ScreenScraper's content is licensed CC BY-NC-SA: fine for your own card,
+It needs Python 3.8, your free ScreenScraper account and the program
+[Skyscraper](https://github.com/Gemba/skyscraper), which does the asking: ScreenScraper
+answers only programs whose author is registered there. On Linux download Skyscraper's
+[AppImage](https://github.com/Gemba/skyscraper/releases), make it executable and put it
+next to `addgame.py`. An installed `Skyscraper` is found as well. Without Skyscraper the
+script needs a developer login of your own (`devid` and `devpassword` in its
+settings file `~/.config/retropod/screenscraper.ini`).
+
+Your password stays on your computer. ScreenScraper's content is licensed CC BY-NC-SA: fine for your own card,
 not for sharing cards or images that contain it.
 
 ## Adding an emulator

@@ -8,7 +8,9 @@ the game, logo, box and screenshot to the card and adds an entry to games.yaml.
     addgame.py "Game (Europe).gba" ...     add games to the card
     addgame.py --title "Real Name" x.md    if the file name is not recognised
 
-Needs Python 3.8 or newer and nothing else. GPL-2.0-or-later
+Needs Python 3.8 or newer and the program Skyscraper
+(https://github.com/Gemba/skyscraper/releases), which asks ScreenScraper with your
+account. Put its AppImage next to this script. GPL-2.0-or-later
 """
 import argparse
 import configparser
@@ -22,22 +24,25 @@ import os
 import re
 import shutil
 import string
+import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree
 import zipfile
 import zlib
 
 SOFTWARE = 'retropod'
 API = os.environ.get('SCREENSCRAPER_URL', 'https://api.screenscraper.fr/api2')
-# type in games.yaml, ScreenScraper system number, file extensions
+# type in games.yaml: ScreenScraper system number, Skyscraper platform, file extensions
 SYSTEMS = {
-    'GBA': (12, ('.gba', '.agb')),
-    'GENESIS': (1, ('.md', '.gen', '.smd', '.bin')),
-    'TG16': (31, ('.pce',)),
+    'GBA': (12, 'gba', ('.gba', '.agb')),
+    'GENESIS': (1, 'megadrive', ('.md', '.gen', '.smd', '.bin')),
+    'TG16': (31, 'pcengine', ('.pce',)),
 }
 PAUSE = 1.2             # seconds between requests, as ScreenScraper asks for
 PICTURES = {            # field: (kinds in order of preference, largest width)
@@ -64,19 +69,21 @@ def config_path():
     return os.path.join(base, 'retropod', 'screenscraper.ini')
 
 
-def setup():
-    print('ScreenScraper needs two logins:\n'
-          ' 1. a developer login for this script. Ask for one in the forum on screenscraper.fr\n'
-          ' 2. your own free account there. It decides how many games you can look up per day\n'
-          f'They are stored in {config_path()}, readable only by you.\n')
+def stored():
     c = configparser.ConfigParser(interpolation=None)
-    c['screenscraper'] = {
-        'devid': input('Developer name: ').strip(),
-        'devpassword': getpass.getpass('Developer password (not shown): '),
-        'ssid': input('Your account name: ').strip(),
-        'sspassword': getpass.getpass('Your password (not shown): '),
-        'language': input('Language for descriptions, for example en or de [en]: ').strip().lower() or 'en',
-    }
+    c.read(config_path(), encoding='utf-8')
+    return dict(c['screenscraper']) if c.has_section('screenscraper') else {}
+
+
+def setup():
+    print('Your account on screenscraper.fr. It is stored in\n'
+          f'{config_path()}, readable only by you.\n')
+    c = configparser.ConfigParser(interpolation=None)
+    c['screenscraper'] = dict(
+        stored(),
+        ssid=input('Account name: ').strip(),
+        sspassword=getpass.getpass('Password (not shown): '),
+        language=input('Language for descriptions, for example en or de [en]: ').strip().lower() or 'en')
     path = config_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -85,17 +92,25 @@ def setup():
     if os.name == 'posix':
         os.chmod(path, 0o600)
     print('Saved.')
+    if not c['screenscraper'].get('devid') and not find_skyscraper():
+        print('\n' + NO_SKYSCRAPER)
 
 
-def login():
-    c = configparser.ConfigParser(interpolation=None)
-    c.read(config_path(), encoding='utf-8')
-    s = dict(c['screenscraper']) if c.has_section('screenscraper') else {}
+def connect():
+    """With your account alone Skyscraper does the asking. ScreenScraper answers programs only
+    if their author is registered there; whoever has such a developer login can store it as
+    devid and devpassword, then this script asks by itself."""
+    s = stored()
     for key in ('devid', 'devpassword', 'ssid', 'sspassword'):
         s[key] = os.environ.get('SCREENSCRAPER_' + key.upper(), s.get(key, ''))
-    if not s['devid'] or not s['devpassword']:
-        raise Stop('There is no ScreenScraper login yet. Run: addgame.py --setup')
-    return s
+    if s['devid'] and s['devpassword']:
+        return Scraper(s)
+    if not s['ssid'] or not s['sspassword']:
+        raise Stop('Your ScreenScraper account is not stored yet. Run: addgame.py --setup')
+    program = find_skyscraper()
+    if not program:
+        raise Stop(NO_SKYSCRAPER)
+    return Skyscraper(s, program)
 
 
 # ---------------------------------------------------------------- ScreenScraper
@@ -108,7 +123,7 @@ class Scraper:
     def hide(self, text):
         """Never show a password, not even inside an address in an error"""
         for key in ('devpassword', 'sspassword', 'devid', 'ssid'):
-            for value in {self.account[key], urllib.parse.quote(self.account[key], safe=''), urllib.parse.quote_plus(self.account[key])}:
+            for value in {self.account[key], ini_text(self.account[key]), urllib.parse.quote(self.account[key], safe=''), urllib.parse.quote_plus(self.account[key])}:
                 if value:
                     text = text.replace(value, '***')
         return text
@@ -160,12 +175,13 @@ class Scraper:
         response = answer.get('response')
         return response if isinstance(response, dict) else None
 
-    def by_file(self, system, name, size, sums):
-        r = self.ask('jeuInfos.php', systemeid=system, romtype='rom', romnom=name, romtaille=size, **sums)
+    def by_file(self, kind, name, content):
+        sums = {'crc': f'{zlib.crc32(content):08X}', 'md5': hashlib.md5(content).hexdigest(), 'sha1': hashlib.sha1(content).hexdigest()}
+        r = self.ask('jeuInfos.php', systemeid=SYSTEMS[kind][0], romtype='rom', romnom=name, romtaille=len(content), **sums)
         return real_game(r and r.get('jeu'))
 
-    def by_title(self, system, title):
-        r = self.ask('jeuRecherche.php', systemeid=system, recherche=title)
+    def by_title(self, kind, title):
+        r = self.ask('jeuRecherche.php', systemeid=SYSTEMS[kind][0], recherche=title)
         best, score = None, 0.0
         for game in as_list(r and r.get('jeux')):
             if not real_game(game):
@@ -181,6 +197,133 @@ class Scraper:
             best = real_game(r and r.get('jeu')) or best
         return best
 
+    def picture(self, media, width):
+        return self.fetch(media['url'] + ('&' if '?' in media['url'] else '?') + f'maxwidth={width}')[0]
+
+
+# ---------------------------------------------------------------- Skyscraper
+
+NO_SKYSCRAPER = ('One more thing is needed: the free program Skyscraper, which asks ScreenScraper with your account.\n'
+                 'Download the AppImage from https://github.com/Gemba/skyscraper/releases and put it next to\n'
+                 'addgame.py. Or install Skyscraper as described there.')
+
+
+def find_skyscraper():
+    if os.environ.get('SKYSCRAPER'):
+        return os.environ['SKYSCRAPER']
+    here = os.path.dirname(os.path.abspath(__file__))
+    beside = [f for f in sorted(glob.glob(os.path.join(glob.escape(here), 'Skyscraper*'))) if os.path.isfile(f) and re.search(r'(Skyscraper|\.AppImage|\.exe)$', f)]
+    return beside[-1] if beside else shutil.which('Skyscraper')
+
+
+def ini_text(text):
+    """For a quoted value in an ini file as Qt reads it: anything unusual becomes \\x and its number"""
+    out, after_number = '', False
+    for c in text:
+        plain = c.isascii() and (c.isalnum() or c in ' !#$%&()*+,-./:;<=>?@[]^_`{|}~') and not (after_number and c in string.hexdigits)
+        out += c if plain else ''.join(f'\\x{int.from_bytes(u, "little"):x}' for u in in_pairs(c.encode('utf-16-le')))
+        after_number = not plain
+    return out
+
+
+def in_pairs(data):
+    return [data[i:i + 2] for i in range(0, len(data), 2)]
+
+
+class Skyscraper:
+    """Lets Skyscraper look up one game in a folder of its own and reads what it has collected.
+    Returns games in the form that ScreenScraper itself uses."""
+    KINDS = {'wheel': 'wheel', 'cover': 'box-2D', 'screenshot': 'ss'}
+
+    def __init__(self, account, program):
+        self.account = account
+        self.program = program
+        self.regions, self.languages = ['eu'], ['en']
+
+    def hide(self, text):
+        for value in (self.account['sspassword'], ini_text(self.account['sspassword'])):
+            text = text.replace(value, '***')
+        return text
+
+    def by_file(self, kind, name, content):
+        return self.look_up(kind, name, content)
+
+    def by_title(self, kind, title):
+        # For an empty file Skyscraper asks for the name alone
+        return self.look_up(kind, fat_name(title) + SYSTEMS[kind][2][0], b'')
+
+    def picture(self, media, width):
+        return media['data']
+
+    def look_up(self, kind, name, content):
+        stem, ext = os.path.splitext(name)
+        if ext.lower() == '.agb':
+            name = stem + '.gba'        # Skyscraper does not know the other ending
+        with tempfile.TemporaryDirectory(prefix='retropod-') as tmp:
+            roms, cache, config = (os.path.join(tmp, n) for n in ('roms', 'cache', 'config.ini'))
+            os.mkdir(roms)
+            os.mkdir(cache)
+            with open(os.path.join(roms, name), 'wb') as f:
+                f.write(content)
+            # The login goes into a file: other users could see it on the command line
+            with os.fdopen(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', encoding='ascii') as f:
+                f.write(f'[main]\nunattend="true"\nhints="false"\nregionFromFilename="off"\n'
+                        f'regionPrios="{",".join(self.regions)}"\nlangPrios="{",".join(self.languages)}"\n'
+                        'cacheMarquees="false"\ncacheTextures="false"\n'
+                        f'[screenscraper]\nuserCreds="{ini_text(self.account["ssid"] + ":" + self.account["sspassword"])}"\n')
+            env = dict(os.environ)
+            if not shutil.which('fusermount3') and not shutil.which('fusermount'):
+                env['APPIMAGE_EXTRACT_AND_RUN'] = '1'
+            # -m 0: ScreenScraper has recognised the file, so the names need not be alike
+            command = [self.program, '-c', config, '-p', SYSTEMS[kind][1], '-s', 'screenscraper', '-m', '0', '-i', roms, '-g', roms, '-d', cache]
+            try:
+                r = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=600)
+            except subprocess.TimeoutExpired:
+                raise Stop('ScreenScraper does not answer. Try again later.') from None
+            except OSError as e:
+                hint = f' Make it executable: chmod +x "{self.program}"' if isinstance(e, PermissionError) else ''
+                raise Stop(f'Skyscraper does not start: {e.strerror}.{hint}') from None
+            text = self.hide(re.sub(r'\x1b\[[\d;]*m', '', r.stdout.decode('utf-8', 'replace')))
+            if 'ScreenScraper login error' in text:
+                raise Stop('ScreenScraper refuses the login. Check it with --setup.')
+            game = self.collected(cache)
+            if game:
+                return game
+            if 'request limit has been' in text:
+                raise Stop('Your ScreenScraper quota for today is used up. Try again tomorrow.')
+            if 'is currently closed' in text or 'blacklisted' in text:
+                raise Stop('ScreenScraper is closed or too busy right now. Try again later.')
+            if 'Retrying request' in text or 'returned invalid / empty' in text or 'invalid / empty ScreenScraper' in text:
+                raise Stop('ScreenScraper cannot be reached or gives no proper answer. Try again later.')
+            if r.returncode or 'run completed' not in text:
+                raise Stop('Skyscraper has failed:\n' + '\n'.join(text.strip().splitlines()[-6:]))
+            return None
+
+    def collected(self, cache):
+        path = os.path.join(cache, 'db.xml')
+        if not os.path.exists(path):
+            return None
+        found = {}
+        for r in xml.etree.ElementTree.parse(path).getroot().iter('resource'):
+            found[r.get('type')] = r.text or ''
+        if not found.get('title'):
+            return None
+        medias = []
+        for kind, name in self.KINDS.items():
+            file = os.path.join(cache, found.get(kind) or '?')
+            if os.path.isfile(file):
+                with open(file, 'rb') as f:
+                    medias.append({'type': name, 'url': kind, 'data': f.read()})
+        return {
+            'noms': [{'text': found['title']}],
+            'editeur': {'text': found.get('publisher') or found.get('developer', '')},
+            'dates': [{'text': found.get('releasedate', '')}],
+            'synopsis': [{'text': found.get('description', '')}],
+            'medias': medias,
+        }
+
+
+# ---------------------------------------------------------------- reading answers
 
 def as_list(v):
     return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else [v] if isinstance(v, dict) else []
@@ -238,7 +381,7 @@ def pick_media(medias, kinds, regions):
 def read_game(path):
     """Returns file name and content; takes a single game out of a zip file"""
     if path.lower().endswith('.zip'):
-        known = tuple(e for _, ext in SYSTEMS.values() for e in ext)
+        known = tuple(e for *_, ext in SYSTEMS.values() for e in ext)
         with zipfile.ZipFile(path) as z:
             names = [n for n in z.namelist() if n.lower().endswith(known)]
             if len(names) != 1:
@@ -254,16 +397,15 @@ def system_of(name, content, wanted):
     ext = os.path.splitext(name)[1].lower()
     if ext == '.bin' and content[0x100:0x104] != b'SEGA':
         raise Problem('a .bin file can be many things; name the type, for example --type GENESIS')
-    for kind, (_, exts) in SYSTEMS.items():
+    for kind, (*_, exts) in SYSTEMS.items():
         if ext in exts:
             return kind
-    raise Problem(f'files ending in "{ext}" are not supported. Known: ' + ' '.join(e for _, x in SYSTEMS.values() for e in x))
+    raise Problem(f'files ending in "{ext}" are not supported. Known: ' + ' '.join(e for *_, x in SYSTEMS.values() for e in x))
 
 
-def checksums(content, kind):
-    if kind == 'TG16' and len(content) % 1024 == 512:
-        content = content[512:]     # copier header, not part of the game
-    return len(content), {'crc': f'{zlib.crc32(content):08X}', 'md5': hashlib.md5(content).hexdigest(), 'sha1': hashlib.sha1(content).hexdigest()}
+def without_header(content, kind):
+    """TG16 files may start with a copier header, which is not part of the game"""
+    return content[512:] if kind == 'TG16' and len(content) % 1024 == 512 else content
 
 
 def fat_name(name):
@@ -379,21 +521,25 @@ def find_card():
 def add(path, card, games, scraper, args):
     name, content = read_game(path)
     kind = system_of(name, content, args.type)
-    system = SYSTEMS[kind][0]
     name = fat_name(name)
     rom = 'roms/' + name
     if games.find(rom) and not args.force:
         print('  is already in the list. Use --force to look it up again.')
         return False
 
-    size, sums = checksums(content, kind)
     stem = os.path.splitext(name)[0]
     title = args.title or re.sub(r'\s*[(\[][^)\]]*[)\]]', '', stem).replace('_', ' ').strip() or stem
+    tags = ' '.join(re.findall(r'[(\[]([^)\]]*)[)\]]', stem)).lower()
+    regions = [r for r, word in REGION_TAGS if re.search(rf'\b{word}\b', tags)]
+    regions += [r for r in (args.region or ['eu', 'us', 'wor', 'ss', 'uk', 'jp']) if r not in regions]
+    languages = [args.language or scraper.account.get('language') or 'en', 'en']
+    scraper.regions, scraper.languages = regions, languages
+
     game = None
     if not args.title:
-        game = scraper.by_file(system, name, size, sums)
+        game = scraper.by_file(kind, name, without_header(content, kind))
     if not game:
-        game = scraper.by_title(system, title)
+        game = scraper.by_title(kind, title)
         if game:
             print('  found by its name, not by its content: please check that it is the right game')
     if not game and not args.anyway:
@@ -401,10 +547,6 @@ def add(path, card, games, scraper, args):
                       '  Try --title "Exact Name", or --anyway to add it without pictures.')
     game = game or {}
 
-    tags = ' '.join(re.findall(r'[(\[]([^)\]]*)[)\]]', stem)).lower()
-    regions = [r for r, word in REGION_TAGS if re.search(rf'\b{word}\b', tags)]
-    regions += [r for r in (args.region or ['eu', 'us', 'wor', 'ss', 'uk', 'jp']) if r not in regions]
-    languages = [args.language or scraper.account.get('language', 'en'), 'en']
     found_title = pick(readable(game.get('noms')), 'region', regions) or title
     entry = {
         'title': found_title,
@@ -421,8 +563,7 @@ def add(path, card, games, scraper, args):
         entry[field] = ''
         data = None
         if media:
-            url = media['url'] + ('&' if '?' in media['url'] else '?') + f'maxwidth={width}'
-            data, _ = scraper.fetch(url)
+            data = scraper.picture(media, width)
         ext = '.png' if data and data[:8] == b'\x89PNG\r\n\x1a\n' else '.jpg' if data and data[:2] == b'\xff\xd8' else None
         if not ext:
             missing.append(field)
@@ -455,7 +596,7 @@ def add(path, card, games, scraper, args):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('files', nargs='*', metavar='FILE', help='game files, also inside a zip')
-    p.add_argument('--setup', action='store_true', help='store the ScreenScraper login')
+    p.add_argument('--setup', action='store_true', help='store your ScreenScraper account')
     p.add_argument('--card', help='the GAMES drive; found by itself if there is only one')
     p.add_argument('--type', type=str.upper, choices=sorted(SYSTEMS), help='kind of game, if the file ending does not tell')
     p.add_argument('--title', help='look up this name instead of the file')
@@ -479,7 +620,7 @@ def main():
         if not os.path.isdir(card):
             raise Stop(f'There is no folder {card}.')
         games = GameList(os.path.join(card, 'games.yaml'))
-        scraper = Scraper(login())
+        scraper = connect()
         for path in args.files:
             print(os.path.basename(path))
             try:

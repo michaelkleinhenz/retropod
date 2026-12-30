@@ -10,3 +10,4 @@ demo/starfall/*.gba
 tests/games/*.md
 tests/games/*.pce
 __pycache__/
+tools/Skyscraper*
