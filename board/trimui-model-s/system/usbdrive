@@ -55,6 +55,9 @@ stop)
 	sync
 	mounted || mount -t vfat -o $OPT ${P}2 $GAMES
 	R=$?
+	# How it went, for troubleshooting
+	dmesg | grep -iE "musb|mmc|usb|FAT-fs|I/O error" | tail -n 25
+	[ $R != 0 ] || { mkdir -p $GAMES/.retropod && cp /tmp/retropod.log $GAMES/.retropod/log.txt; }
 	sleep 1
 	plug $SHELL_F 0x1d6b 0x0104
 	exit $R

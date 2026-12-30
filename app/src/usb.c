@@ -153,7 +153,7 @@ void usb_run(const char *dir)
 {
 	char s[300], command[400];
 	unsigned rd, wr, rd0, wr0, rd_before = 0, wr_before = 0;
-	double started, looked = 0, moved = -9, ejected = 0, quiet = 0, touched, sure = 0;
+	double started, looked = 0, moved = -9, ejected = 0, quiet = 0, touched, sure = 0, busy = 0, pause = 0;
 	int state = NOTHING, flow = 0;
 	bool seen = false, dim = false;
 
@@ -176,6 +176,10 @@ void usb_run(const char *dir)
 			state = other_end();
 			if (state == COMPUTER) seen = true;
 			traffic(&rd, &wr);
+			if (wr != wr_before || rd != rd_before) {
+				/* A computer resets a drive that does not answer for 30 seconds; this shows it */
+				if (moved > 0 && t - moved < 35) { busy += t - moved < 2 ? t - moved : 0; if (t - moved > pause) pause = t - moved; }
+			}
 			if (wr != wr_before) { flow = 1; moved = t; } else if (rd != rd_before && t - moved > 0.6) { flow = -1; moved = t; }
 			else if (t - moved > 1.2) flow = 0;
 			if (flow) touched = t;
@@ -207,8 +211,10 @@ void usb_run(const char *dir)
 	}
 	if (dim) display_brightness(settings.brightness);
 
+	fprintf(stderr, "usb: %s, %u MB written and %u MB read, %.0f s busy, longest pause %.1f s\n",
+		ejected ? "ejected" : seen ? "stopped" : "no computer", (wr - wr0) / 2048, (rd - rd0) / 2048, busy, pause);
 	setpriority(PRIO_PROCESS, 0, 0);
-	begin("usbdrive stop 2>>/tmp/retropod.log");
+	begin("usbdrive stop >>/tmp/retropod.log 2>>/tmp/retropod.log");
 	wait_for_work("One moment", "Taking the card back");
 	usb_answered();	/* the computer is still there, but it has had its turn */
 	glob_t g;

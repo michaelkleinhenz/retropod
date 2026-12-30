@@ -201,6 +201,8 @@ overwritten in turn, so one of them is always complete. Quitting a game in its m
 
 ## Troubleshooting
 
+- After a visit to a computer, `.retropod/log.txt` says how much was copied, how long it took and how
+  long the longest pause was. A pause of 30 seconds means that the computer had to reset the drive
 - Service shell over USB-C: `screen /dev/ttyACM0`. It is away while the card is shown as a drive
 - `.retropod/log.txt` on the `GAMES` partition, written when a game ends
 - The same file says how smoothly the shelf moves ("frames per second while moving")
@@ -211,7 +213,8 @@ overwritten in turn, so one of them is always complete. Quitting a game in its m
 RetroPod is GPL-2.0-or-later. It uses gpSP, Beetle PCE Fast, Gambatte, FCEUmm and BusyBox (GPL-2.0), Linux and U-Boot
 (GPL-2.0), tinyalsa (BSD), libyaml (MIT), stb (public domain), glibc (LGPL-2.1), FAKE-08 and z8lua (MIT) and
 the font Barlow Semi Condensed (OFL, see `app/fonts/OFL.txt`). The USB FIFO patch comes
-from [f1c200s-framework](https://github.com/wdalmut/f1c200s-framework) (GPL-2.0-or-later).
+from [f1c200s-framework](https://github.com/wdalmut/f1c200s-framework) (GPL-2.0-or-later),
+the two that keep USB packets from getting lost from Elvira Khabirova; both are part of newer kernels.
 
 **Not everything is GPL.** The licences of PicoDrive, both Snes9x versions and parts of the Neo Geo
 emulator (GnGeo's sound chip from MAME, DrZ80) forbid selling them or using them in a commercial

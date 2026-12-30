@@ -100,10 +100,16 @@ mkdir -p "$ROOT/share/starter"/{roms,art,bios}
 
 # Linux, with the root filesystem built in
 cd "$W/$LINUX"
+mkdir -p .retropod-applied	# remembers them, as a later patch may change the lines of an earlier one
 for p in "$BOARD"/linux/patches/*.patch; do
-	if ! patch -p1 -N --dry-run -s <"$p" >/dev/null; then
-		patch -p1 -R --dry-run -s <"$p" >/dev/null || { echo "patch does not apply: $p"; exit 1; }
-	else patch -p1 -s <"$p"; fi
+	done=.retropod-applied/$(basename "$p")
+	if [ -f "$done" ]; then
+		cmp -s "$p" "$done" || { echo "patch has changed, unpack Linux anew: $p"; exit 1; }
+		continue
+	elif patch -p1 -N --dry-run -s <"$p" >/dev/null; then patch -p1 -s <"$p"
+	else patch -p1 -R --dry-run -s <"$p" >/dev/null || { echo "patch does not apply: $p"; exit 1; }
+	fi
+	cp "$p" "$done"
 done
 cp -r "$BOARD/linux/drivers" .
 cp "$BOARD/suniv-f1c200s-trimui-model-s.dts" arch/arm/boot/dts/allwinner/
