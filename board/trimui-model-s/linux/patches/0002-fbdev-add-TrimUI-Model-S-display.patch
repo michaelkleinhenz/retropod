@@ -1,0 +1,28 @@
+--- a/drivers/video/fbdev/Kconfig
++++ b/drivers/video/fbdev/Kconfig
+@@ -1781,6 +1781,15 @@
+ 	  This driver is deprecated, please use the Hyper-V DRM driver at
+ 	  drivers/gpu/drm/hyperv (CONFIG_DRM_HYPERV) instead.
+ 
++config FB_TRIMUI
++	tristate "TrimUI Model S display"
++	depends on FB && OF && (MACH_SUNIV || COMPILE_TEST)
++	select BACKLIGHT_CLASS_DEVICE
++	select FB_DMAMEM_HELPERS
++	help
++	  Display of the TrimUI Model S (PowKiddy A66) handheld: Allwinner
++	  F1C200s display engine and a 320x240 ILI9342 or GC9308 panel.
++
+ config FB_SIMPLE
+ 	tristate "Simple framebuffer support"
+ 	depends on FB
+--- a/drivers/video/fbdev/Makefile
++++ b/drivers/video/fbdev/Makefile
+@@ -122,6 +122,7 @@
+ obj-$(CONFIG_FB_VGA16)            += vga16fb.o
+ obj-$(CONFIG_FB_OF)               += offb.o
+ obj-$(CONFIG_FB_SSD1307)	  += ssd1307fb.o
++obj-$(CONFIG_FB_TRIMUI)           += trimuifb.o
+ obj-$(CONFIG_FB_SIMPLE)           += simplefb.o
+ 
+ # the test framebuffer is last

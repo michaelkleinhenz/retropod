@@ -1,0 +1,95 @@
+#!/bin/sh
+# TrimUI Model S hardware probe. Reads the device, writes only to the SD card.
+# Runs as an SD update package (Files app) or by hand: sh updater [output-parent]
+SD=${1:-/mnt/SDCARD}
+HERE=$(cd "$(dirname "$0")" && pwd)
+
+say() { echo "$2"; command -v notify >/dev/null 2>&1 && notify "$1" "$2"; return 0; }
+
+if [ -z "$1" ] && ! grep -q " /mnt/SDCARD " /proc/mounts; then
+	say 100 "no SD card mounted, nothing done"; exit 1
+fi
+
+n=1; while [ -e "$SD/probe-$n" ]; do n=$((n + 1)); done
+O="$SD/probe-$n"
+mkdir -p "$O" || exit 1
+say 5 "probe: system info"
+
+run() { f="$O/$1"; shift; { echo "\$ $*"; "$@"; } >>"$f" 2>&1; }
+
+for f in version cmdline cpuinfo meminfo partitions mtd mounts modules interrupts iomem \
+         devices bus/input/devices misc filesystems asound/cards asound/pcm fb; do
+	[ -r /proc/$f ] && run system.txt cat /proc/$f
+done
+run system.txt uname -a
+run system.txt ps
+run system.txt df
+run system.txt ls -l /usr/trimui /usr/trimui/bin /lib/modules
+run dmesg.txt dmesg
+run dev.txt ls -lR /dev
+for f in config.gz kallsyms; do [ -r /proc/$f ] && cat /proc/$f >"$O/$f" 2>/dev/null; done
+
+say 15 "probe: device tree and drivers"
+[ -r /sys/firmware/fdt ] && cat /sys/firmware/fdt >"$O/stock.dtb"
+if [ -d /proc/device-tree/ ]; then
+	tar -cf "$O/device-tree.tar" -C /proc/device-tree/ . 2>>"$O/tar-errors.txt" ||
+		run errors.txt echo "device-tree tar failed"
+fi
+grep -q " /sys/kernel/debug " /proc/mounts || mount -t debugfs none /sys/kernel/debug 2>/dev/null
+for f in /sys/kernel/debug/gpio /sys/kernel/debug/pinctrl/*/pinmux-pins \
+         /sys/kernel/debug/pinctrl/*/pinconf-pins /sys/kernel/debug/clk/clk_summary \
+         /sys/class/disp/disp/attr/sys /sys/class/sunxi_info/sys_info \
+         /sys/class/graphics/fb0/modes /sys/class/graphics/fb0/virtual_size \
+         /sys/class/graphics/fb0/bits_per_pixel /sys/devices/soc/1c23400.battery/adc; do
+	[ -r "$f" ] && run sysfs.txt cat "$f"
+done
+find /sys/devices /sys/bus/*/drivers >"$O/sysfs-tree.txt" 2>/dev/null
+
+say 25 "probe: chip registers"
+cp "$HERE/regdump" /tmp/regdump && chmod 755 /tmp/regdump
+/tmp/regdump >"$O/registers.txt" 2>&1 || run errors.txt echo "register dump failed"
+sync
+
+# Raw copy of the internal flash partitions (read only)
+mkdir -p "$O/nand"
+list=""
+if [ -d /dev/by-name ]; then
+	for l in /dev/by-name/*; do
+		t=$(readlink -f "$l"); case "$t" in ""|*mmcblk*) continue ;; esac
+		[ -b "$t" ] && list="$list $(basename "$l"):$t"
+	done
+else
+	for p in $(awk 'NR>2 {print $4}' /proc/partitions); do
+		case "$p" in mmcblk*|ram*|loop*|zram*) continue ;; esac
+		[ -b /dev/$p ] && list="$list $p:/dev/$p"
+	done
+fi
+need=0
+for e in $list; do
+	k=$(awk -v d="$(basename "${e#*:}")" '$4==d {print $3}' /proc/partitions)
+	need=$((need + ${k:-0}))
+done
+free=$(df -k "$SD" | awk 'NR>1 {l=l " " $0} END {n=split(l,a," "); for (i=2;i<=n;i++) if (a[i] ~ /^[0-9]+%$/) {print a[i-1]; exit}}')
+if [ -z "$list" ]; then
+	run errors.txt echo "no flash partitions found"
+elif [ "${free:-0}" -le $((need + 10240)) ]; then
+	run errors.txt echo "flash copy skipped: need ${need}K, free ${free}K"
+else
+	c=0; t=$(echo $list | wc -w)
+	for e in $list; do
+		c=$((c + 1)); name=${e%%:*}
+		say $((30 + 60 * c / t)) "probe: copying $name"
+		dd if="${e#*:}" of="$O/nand/$name.img" bs=65536 2>>"$O/nand/dd.txt" ||
+			run errors.txt echo "copy of $name failed"
+	done
+	(cd "$O/nand" && md5sum *.img >md5.txt)
+fi
+
+# Installed as an SD package: disarm our own launcher so it does not run on every boot
+case "$HERE" in */.tmp_update) mv "$HERE/updater" "$HERE/updater.done" ;; esac
+sync
+if [ -s "$O/errors.txt" ]; then say 95 "probe finished with errors, see probe-$n"
+else say 95 "probe done: folder probe-$n"; fi
+sleep 3
+command -v notify >/dev/null 2>&1 && notify 100 quit
+exit 0

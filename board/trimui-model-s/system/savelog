@@ -1,0 +1,16 @@
+#!/bin/sh
+# Writes a hardware report to the boot partition of the card
+. /tmp/card
+mount -t vfat ${P}1 /mnt || exit 1
+{
+	uname -a; cat /proc/cmdline /proc/meminfo
+	for f in display.txt keys.txt sound.txt retropod.log; do echo "== $f"; cat /tmp/$f; done
+	echo "== cpu"; cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq
+	echo "== gpio"; cat /sys/kernel/debug/gpio
+	echo "== interrupts"; cat /proc/interrupts
+	echo "== processes"; ps
+	echo "== dmesg"; dmesg
+} >/mnt/report.txt 2>&1
+regdump >/mnt/report-registers.txt 2>&1
+umount /mnt
+echo "report saved"

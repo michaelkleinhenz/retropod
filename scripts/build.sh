@@ -1,0 +1,106 @@
+#!/bin/bash
+# Builds the RetroPod SD image for the TrimUI Model S.
+# Usage: scripts/build.sh BUILD_DIR
+# BUILD_DIR must hold the unpacked sources listed below.
+set -euo pipefail
+LINUX=linux-6.18.71 UBOOT=u-boot-2026.07 BUSYBOX=busybox-1_36_1 TINYALSA=tinyalsa-2.0.0
+STB=stb LIBYAML=libyaml GPSP=gpsp
+TOP=$(cd "$(dirname "$0")/.." && pwd)
+BOARD=$TOP/board/trimui-model-s
+W=$(cd "${1:?build directory missing}" && pwd)
+OUT=$W/out; ROOT=$W/initramfs
+export CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabi-}
+J=-j$(nproc)
+CF="-Os -marm -march=armv5te -mfloat-abi=soft -Wall"
+rm -rf "${ROOT:?}"
+mkdir -p "$OUT" "$ROOT"/{bin,sbin,dev,proc,sys,tmp,mnt,games,etc/retropod,lib/retropod,share/starter}
+
+# U-Boot
+cd "$W/$UBOOT"
+make -s lctech_pi_f1c200s_defconfig
+scripts/kconfig/merge_config.sh -m .config "$BOARD/uboot.fragment" >/dev/null
+make -s olddefconfig && make -s $J
+cp u-boot-sunxi-with-spl.bin "$OUT/"
+
+# BusyBox and tools
+cd "$W/$BUSYBOX"
+make -s ARCH=arm defconfig >/dev/null
+sed -i -e 's/.*CONFIG_STATIC .*/CONFIG_STATIC=y/' -e 's/.*CONFIG_STATIC is.*/CONFIG_STATIC=y/' \
+	-e 's/^CONFIG_TC=y/# CONFIG_TC is not set/' \
+	-e 's|^CONFIG_EXTRA_CFLAGS=.*|CONFIG_EXTRA_CFLAGS="-marm -march=armv5te -mfloat-abi=soft"|' .config
+(yes '' || true) | make -s ARCH=arm oldconfig >/dev/null
+make -s ARCH=arm $J busybox 2>/dev/null
+cp busybox "$ROOT/bin/busybox"; ln -sf busybox "$ROOT/bin/sh"
+${CROSS_COMPILE}gcc $CF "$TOP/probe/regdump.c" -o "$ROOT/bin/regdump"
+{ echo 'static const unsigned char font8x8[2048] = {'
+  sed -n '/FONTDATAMAX, 0 }, {/,/^}/p' "$W/$LINUX/lib/fonts/font_8x8.c" | grep -o '^[[:space:]]*0x[0-9a-f]*,'
+  echo '};'; } >"$W/font8x8.h"
+${CROSS_COMPILE}gcc $CF -O2 -I"$W" "$BOARD/system/fbtest.c" -o "$ROOT/bin/fbtest"
+TA="$W/$TINYALSA"
+patch -d "$TA" -p1 -N -r - -s <"$TOP/app/patches/tinyalsa-sync-ptr.patch" >/dev/null || true
+grep -q 'stale copy' "$TA/src/pcm.c"
+TAS="$TA/src/limits.c $TA/src/mixer.c $TA/src/mixer_hw.c $TA/src/pcm.c $TA/src/pcm_hw.c $TA/src/snd_card_plugin.c"
+${CROSS_COMPILE}gcc $CF -w -I"$TA/include" "$BOARD/system/tone.c" $TAS -o "$ROOT/bin/tone"
+${CROSS_COMPILE}gcc $CF -w -I"$TA/include" "$TA/utils/tinymix.c" $TAS -o "$ROOT/bin/tinymix"
+${CROSS_COMPILE}strip "$ROOT"/bin/{regdump,fbtest,tone,tinymix}
+${CROSS_COMPILE}gcc $CF "$BOARD/system/addgames.c" -o "$ROOT/bin/addgames"
+${CROSS_COMPILE}strip "$ROOT/bin/addgames"
+install -m 755 "$BOARD/system/soundtest" "$ROOT/bin/soundtest"
+install -m 755 "$BOARD/system/init" "$ROOT/init"
+install -m 755 "$BOARD/system/savelog" "$ROOT/bin/savelog"
+echo 'export PATH=/bin:/sbin; echo "RetroPod service shell. savelog writes a report to the card."' >"$ROOT/etc/profile"
+
+# GBA emulator core
+make -s -C "$W/$GPSP" platform=miyoo CC=${CROSS_COMPILE}gcc AR=${CROSS_COMPILE}ar $J \
+	SHARED="-shared -Wl,--version-script=link.T -Wl,--no-undefined" 2>/dev/null
+install -m 755 "$W/$GPSP/gpsp_libretro.so" "$ROOT/lib/retropod/"
+${CROSS_COMPILE}strip --strip-unneeded "$ROOT/lib/retropod/gpsp_libretro.so"
+
+# Launcher and player, with the C library they and the cores share
+make -s -C "$TOP/app" O="$W/app" STB="$W/$STB" LIBYAML="$W/$LIBYAML" TINYALSA="$TA"
+install -m 755 "$W/app/retropod" "$W/app/retropod-play" "$ROOT/bin/"
+${CROSS_COMPILE}strip "$ROOT/bin/retropod" "$ROOT/bin/retropod-play"
+install -m 644 "$TOP/app/systems.yaml" "$ROOT/etc/retropod/"
+for l in ld-linux.so.3 libc.so.6 libm.so.6; do cp -L "$(${CROSS_COMPILE}gcc -print-file-name=$l)" "$ROOT/lib/$l"; done
+${CROSS_COMPILE}strip --strip-unneeded "$ROOT"/lib/lib*.so.6
+
+# What a new card starts with
+make -s -C "$TOP/demo/starfall" FONT="$W"
+cp -r "$TOP/demo/card/." "$ROOT/share/starter/"
+mkdir -p "$ROOT/share/starter/roms"
+cp "$TOP/demo/starfall/starfall.gba" "$ROOT/share/starter/roms/"
+
+# Linux, with the root filesystem built in
+cd "$W/$LINUX"
+for p in "$BOARD"/linux/patches/*.patch; do
+	if ! patch -p1 -N --dry-run -s <"$p" >/dev/null; then
+		patch -p1 -R --dry-run -s <"$p" >/dev/null || { echo "patch does not apply: $p"; exit 1; }
+	else patch -p1 -s <"$p"; fi
+done
+cp -r "$BOARD/linux/drivers" .
+cp "$BOARD/suniv-f1c200s-trimui-model-s.dts" arch/arm/boot/dts/allwinner/
+export ARCH=arm
+make -s sunxi_defconfig
+cat >"$W/initramfs.list" <<L
+dir /dev 755 0 0
+nod /dev/console 600 0 0 c 5 1
+nod /dev/null 666 0 0 c 1 3
+L
+cp "$BOARD/linux.fragment" "$W/linux.fragment"
+echo "CONFIG_INITRAMFS_SOURCE=\"$ROOT $W/initramfs.list\"" >>"$W/linux.fragment"
+scripts/kconfig/merge_config.sh -m .config "$W/linux.fragment" >/dev/null
+make -s olddefconfig
+make -s $J zImage allwinner/suniv-f1c200s-trimui-model-s.dtb
+cp arch/arm/boot/zImage "$OUT/zImage"
+cp arch/arm/boot/dts/allwinner/suniv-f1c200s-trimui-model-s.dtb "$OUT/model-s.dtb"
+
+# SD image: U-Boot at 8 KiB, one 60 MiB FAT32 partition at 1 MiB
+cd "$OUT"
+rm -f fat.img retropod.img
+truncate -s 60M fat.img && mkfs.vfat -F 32 -s 1 -n RETROPOD fat.img >/dev/null
+mcopy -i fat.img zImage model-s.dtb ::
+truncate -s 61M retropod.img
+printf 'label: dos\nstart=2048, type=c, bootable\n' | sfdisk -q retropod.img
+dd if=u-boot-sunxi-with-spl.bin of=retropod.img bs=1024 seek=8 conv=notrunc status=none
+dd if=fat.img of=retropod.img bs=1M seek=1 conv=notrunc status=none
+rm -f fat.img; ls -l

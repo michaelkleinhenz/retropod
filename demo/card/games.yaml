@@ -1,0 +1,14 @@
+# Your games. Copy an entry, change it, and it shows up in the list.
+# Paths start at the folder of this file. Pictures can be PNG or JPG.
+games:
+  - title: Starfall
+    publisher: RetroPod
+    year: 2026
+    description: >
+      Steer a small ship through a night full of rocks and catch every star
+      you can. Hold B to fly faster. The best score is kept on the card.
+    logo: art/starfall-logo.png
+    box: art/starfall-box.png
+    screenshot: art/starfall-screen.png
+    type: GBA
+    rom: roms/starfall.gba

@@ -1,0 +1,64 @@
+#!/bin/sh
+# RetroPod startup. Everything runs from RAM; the card holds the games.
+export PATH=/bin:/sbin HOME=/
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mount -t debugfs none /sys/kernel/debug
+mount -t configfs none /sys/kernel/config
+LOG=/tmp/retropod.log
+say() { echo "$*"; echo "$*" >/dev/tty1; echo "$*" >>$LOG; }
+
+# Service shell over USB-C: screen /dev/ttyACM0
+G=/sys/kernel/config/usb_gadget/g1
+mkdir -p $G && (
+	cd $G
+	echo 0x1d6b >idVendor; echo 0x0104 >idProduct
+	mkdir -p strings/0x409 configs/c.1/strings/0x409 functions/acm.0
+	echo RetroPod >strings/0x409/manufacturer
+	echo "RetroPod" >strings/0x409/product
+	echo 0001 >strings/0x409/serialnumber
+	echo ACM >configs/c.1/strings/0x409/configuration
+	ln -s functions/acm.0 configs/c.1/
+	ls /sys/class/udc | head -n 1 >UDC
+)
+while :; do [ -c /dev/ttyGS0 ] && setsid sh -c 'exec sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done &
+while :; do setsid cttyhack sh -l; sleep 1; done &
+
+# The card: mmcblk0, or vda in the emulator
+i=0
+while [ ! -b /dev/mmcblk0 ] && [ ! -b /dev/vda ] && [ $i -lt 50 ]; do usleep 100000; i=$((i + 1)); done
+CARD=/dev/mmcblk0 P=/dev/mmcblk0p
+[ -b $CARD ] || { CARD=/dev/vda P=/dev/vda; }
+i=0
+while [ ! -b ${P}1 ] && [ $i -lt 20 ]; do usleep 100000; i=$((i + 1)); done
+echo "CARD=$CARD P=$P" >/tmp/card
+
+# Select held at startup: the hardware tests
+if fbtest --select-held; then
+	(sleep 5; savelog) >/dev/null 2>&1 &
+	exec fbtest
+fi
+
+GAMES=/games
+OPT=utf8,flush,noatime,iocharset=iso8859-1
+if [ -b $CARD ] && [ ! -b ${P}2 ]; then
+	say "First start: preparing the card for your games ..."
+	if addgames $CARD 2>>$LOG && sleep 1 && mkfs.vfat -n GAMES ${P}2 >>$LOG 2>&1 && mount -t vfat -o $OPT ${P}2 $GAMES; then
+		cp -r /share/starter/* $GAMES/
+		sync
+		say "Done."
+	else say "The games partition could not be created."; fi
+elif [ -b ${P}2 ]; then
+	mount -t vfat -o $OPT ${P}2 $GAMES || say "The games partition cannot be read."
+fi
+
+uname -r >>$LOG
+dmesg | grep -iE "error|fail|warn" >>$LOG
+while :; do
+	retropod $GAMES >/dev/null 2>>$LOG
+	echo "ended with status $?" >>$LOG
+	mkdir -p $GAMES/.retropod && cp $LOG $GAMES/.retropod/log.txt
+	sleep 1
+done

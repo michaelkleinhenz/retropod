@@ -1,0 +1,9 @@
+# Probe results and stock firmware are TrimUI property: keep them out of the repo
+probe-*/
+*.img
+*.img.xz
+*.fex
+kallsyms
+TrimuiUpdate_*.zip
+probe/regdump
+demo/starfall/*.gba

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Plays two tones on the speaker
+{
+	tinymix set "DAC Playback Volume" 63
+	tinymix set "Headphone Playback Volume" 50
+	tinymix set "Headphone Playback Switch" 1 1
+	tinymix contents
+	grep dma /proc/interrupts
+	time tone 440 700; time tone 880 700
+	grep dma /proc/interrupts
+	regdump | grep -A40 CODEC
+} >/tmp/sound.txt 2>&1

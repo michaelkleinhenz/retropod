@@ -1,0 +1,455 @@
+/*
+ * Runs one game in a libretro core, with the in-game menu. GPL-2.0-or-later
+ *
+ * retropod-play GAMES_DIR CORE ROM TITLE [OPTION=VALUE ...]
+ * Starts the launcher again when the game ends.
+ */
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "audio.h"
+#include "libretro.h"
+#include "menu.h"
+#include "ui.h"
+
+static struct {
+	void (*init)(void), (*deinit)(void), (*run)(void), (*unload_game)(void);
+	void (*get_system_info)(struct retro_system_info *);
+	void (*get_system_av_info)(struct retro_system_av_info *);
+	void (*set_environment)(retro_environment_t);
+	void (*set_video_refresh)(retro_video_refresh_t);
+	void (*set_audio_sample)(retro_audio_sample_t);
+	void (*set_audio_sample_batch)(retro_audio_sample_batch_t);
+	void (*set_input_poll)(retro_input_poll_t);
+	void (*set_input_state)(retro_input_state_t);
+	bool (*load_game)(const struct retro_game_info *);
+	size_t (*serialize_size)(void);
+	bool (*serialize)(void *, size_t), (*unserialize)(const void *, size_t);
+	void *(*get_memory_data)(unsigned);
+	size_t (*get_memory_size)(unsigned);
+} core;
+
+static struct retro_system_av_info av;
+static enum retro_pixel_format format = RETRO_PIXEL_FORMAT_0RGB1555;
+static retro_audio_buffer_status_callback_t buffer_status;
+static const char *games_dir, *rom;
+static char save_base[512];	/* GAMES_DIR/saves/ROM name without extension */
+static char **options;
+static int noptions;
+static bool in_menu;
+
+static void sys_text(const char *path, const char *v) { FILE *f = fopen(path, "w"); if (f) { fputs(v, f); fclose(f); } }
+#define GOVERNOR "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"
+#define LOG "/tmp/retropod.log"
+
+static void leave(const char *error)
+{
+#ifndef HOST
+	char path[600]; size_t len; void *log;
+#endif
+	if (error) {
+		fprintf(stderr, "%s\n", error);
+		FILE *f = fopen("/tmp/retropod.error", "w");
+		if (f) { fputs(error, f); fclose(f); }
+	}
+	display_refresh(0);
+#ifndef HOST
+	sys_text(GOVERNOR, "ondemand");
+	snprintf(path, sizeof(path), "%s/.retropod/log.txt", games_dir);
+	if ((log = read_file(LOG, &len))) write_file(path, log, len);
+	execl("/bin/retropod", "retropod", games_dir, (char *)0);
+#endif
+	exit(!!error);
+}
+
+/* ---------------------------------------------------------------- picture */
+static uint16_t *frame; static int fw, fh;	/* copy of the last frame, for menu and thumbnails */
+static size_t frame_size;
+static const void *core_px; static size_t core_pitch;	/* last frame as the core delivered it */
+static int clear_left;
+
+static struct { int sw, sh, scaling, smooth, dx, dy, dw, dh, ox, oy; } geo;
+static uint16_t sx[SCREEN_W], sy[SCREEN_H];
+static uint8_t wx[SCREEN_W], wy[SCREEN_H];
+
+static void axis(int src, int dst, bool smooth, uint16_t *pos, uint8_t *w)
+{
+	for (int i = 0; i < dst; i++) {
+		if (!smooth) { pos[i] = (2 * i + 1) * src / (2 * dst); w[i] = 0; continue; }
+		int q = (4 * (2 * i + 1) * src / dst - 4 + 1) / 2;	/* source position in quarters */
+		if (q < 0) q = 0;
+		if (q > (src - 1) * 4) q = (src - 1) * 4;
+		pos[i] = q >> 2; w[i] = q & 3;
+	}
+}
+
+static void layout(int w, int h)
+{
+	if (geo.sw == w && geo.sh == h && geo.scaling == settings.scaling && geo.smooth == settings.smooth) return;
+	float aspect = av.geometry.aspect_ratio > 0 ? av.geometry.aspect_ratio : (float)w / h;
+	geo.sw = w; geo.sh = h; geo.scaling = settings.scaling; geo.smooth = settings.smooth;
+	geo.ox = geo.oy = 0;
+	if (settings.scaling == SCALE_ORIGINAL) {
+		geo.dw = w < SCREEN_W ? w : SCREEN_W; geo.dh = h < SCREEN_H ? h : SCREEN_H;
+		geo.ox = (w - geo.dw) / 2; geo.oy = (h - geo.dh) / 2;
+	} else if (settings.scaling == SCALE_FULL) { geo.dw = SCREEN_W; geo.dh = SCREEN_H; }
+	else {
+		geo.dw = SCREEN_W; geo.dh = (int)(SCREEN_W / aspect + 0.5f);
+		if (geo.dh > SCREEN_H) { geo.dh = SCREEN_H; geo.dw = (int)(SCREEN_H * aspect + 0.5f) & ~1; }
+	}
+	geo.dx = (SCREEN_W - geo.dw) / 2 & ~1; geo.dy = (SCREEN_H - geo.dh) / 2;
+	bool one = settings.scaling == SCALE_ORIGINAL;
+	axis(one ? geo.dw : w, geo.dw, !one && settings.smooth, sx, wx);
+	axis(one ? geo.dh : h, geo.dh, !one && settings.smooth, sy, wy);
+	clear_left = 3;
+}
+
+/* Averages of RGB565 pixels, one or two at a time */
+#define AVG1(a, b) (((a) & (b)) + ((((a) ^ (b)) & 0xf7de) >> 1))
+#define AVG2(a, b) (((a) & (b)) + ((((a) ^ (b)) >> 1) & 0x7bef7bef))
+
+static void stretch_line(const uint16_t *s, uint16_t *d)
+{
+	const int n = geo.dw;
+	if (!geo.smooth || geo.scaling == SCALE_ORIGINAL) { for (int i = 0; i < n; i++) d[i] = s[sx[i]]; return; }
+	for (int i = 0; i < n; i++) {
+		const uint16_t *p = s + sx[i];
+		unsigned a = p[0], b, m;
+		switch (wx[i]) {
+		case 0: d[i] = a; break;
+		case 1: b = p[1]; m = AVG1(a, b); d[i] = AVG1(a, m); break;
+		case 2: b = p[1]; d[i] = AVG1(a, b); break;
+		default: b = p[1]; m = AVG1(a, b); d[i] = AVG1(b, m);
+		}
+	}
+}
+
+static void scale(const uint16_t *src, int pitch, uint16_t *dst, int stride)
+{
+	static uint32_t la[SCREEN_W / 2 + 1], lb[SCREEN_W / 2 + 1];
+	uint32_t *a = la, *b = lb;
+	int have_a = -1, have_b = -1;
+
+	src += geo.oy * pitch + geo.ox;
+	dst += geo.dy * stride + geo.dx;
+	for (int y = 0; y < geo.dh; y++, dst += stride) {
+		int s = sy[y], w = wy[y];
+		if (have_a != s) {
+			if (have_b == s) { uint32_t *t = a; a = b; b = t; have_a = s; have_b = -1; }
+			else { stretch_line(src + s * pitch, (uint16_t *)a); have_a = s; }
+		}
+		if (!w) { memcpy(dst, a, geo.dw * 2); continue; }
+		if (have_b != s + 1) { stretch_line(src + (s + 1) * pitch, (uint16_t *)b); have_b = s + 1; }
+		uint32_t *d = (uint32_t *)dst;	/* dx is even, so this is aligned */
+		int n = geo.dw / 2;
+		if (w == 2) for (int i = 0; i < n; i++) d[i] = AVG2(a[i], b[i]);
+		else {
+			const uint32_t *near = w == 1 ? a : b;
+			for (int i = 0; i < n; i++) { uint32_t m = AVG2(a[i], b[i]); d[i] = AVG2(near[i], m); }
+		}
+		if (geo.dw & 1) dst[geo.dw - 1] = ((uint16_t *)a)[geo.dw - 1];
+	}
+}
+
+static const uint16_t *to_565(const void *data, unsigned w, unsigned h, size_t *pitch)
+{
+	if (format == RETRO_PIXEL_FORMAT_RGB565) return data;
+	static uint16_t *buf; static size_t size;
+	if (size < w * h) { free(buf); size = w * h; buf = malloc(size * 2); }
+	for (unsigned y = 0; y < h; y++) {
+		uint16_t *d = buf + y * w;
+		if (format == RETRO_PIXEL_FORMAT_XRGB8888) {
+			const uint32_t *s = (const uint32_t *)((const char *)data + y * *pitch);
+			for (unsigned x = 0; x < w; x++) d[x] = (s[x] >> 8 & 0xf800) | (s[x] >> 5 & 0x7e0) | (s[x] >> 3 & 0x1f);
+		} else {
+			const uint16_t *s = (const uint16_t *)((const char *)data + y * *pitch);
+			for (unsigned x = 0; x < w; x++) d[x] = (s[x] << 1 & 0xffc0) | (s[x] & 0x1f);
+		}
+	}
+	*pitch = w * 2;
+	return buf;
+}
+
+static void clear(uint16_t *d, int stride) { for (int y = 0; y < SCREEN_H; y++) memset(d + y * stride, 0, SCREEN_W * 2); }
+
+static void video(const void *data, unsigned w, unsigned h, size_t pitch)
+{
+	if (!data || in_menu) return;	/* repeated or skipped frame */
+	const uint16_t *px = to_565(data, w, h, &pitch);
+	core_px = px; core_pitch = pitch; fw = w; fh = h;
+	layout(w, h);
+	uint16_t *back = display_back();
+	if (clear_left) { clear(back, display_stride); clear_left--; }
+	scale(px, pitch / 2, back, display_stride);
+	int f = audio_fill();
+	display_flip(f < 0 || f > 25);	/* behind schedule: do not wait for the display */
+}
+
+static void keep_frame(void)
+{
+	size_t n = fw * fh * 2;
+	if (n > frame_size) { free(frame); frame = malloc(n); frame_size = n; }
+	for (int y = 0; y < fh && core_px; y++) memcpy(frame + y * fw, (const char *)core_px + y * core_pitch, fw * 2);
+}
+
+static void render_frame(uint16_t *dst, int stride)
+{
+	clear(dst, stride);
+	if (!core_px) return;
+	layout(fw, fh);
+	scale(frame, fw, dst, stride);
+}
+
+/* ---------------------------------------------------------------- sound and buttons */
+static size_t audio_batch(const int16_t *d, size_t n) { if (!in_menu) audio_push(d, n); return n; }
+static void audio_one(int16_t l, int16_t r)
+{
+	static int16_t buf[512]; static int n;
+	buf[n++] = l; buf[n++] = r;
+	if (n == 512) { audio_batch(buf, 256); n = 0; }
+}
+static void poll_buttons(void) {}
+static int16_t button_state(unsigned port, unsigned device, unsigned index, unsigned id)
+{
+	(void)index;
+	if (port || device != RETRO_DEVICE_JOYPAD) return 0;
+	unsigned pad = held & (BTN(B_MENU) - 1);	/* same bit order as libretro */
+	return id == RETRO_DEVICE_ID_JOYPAD_MASK ? pad : id < 16 ? pad >> id & 1 : 0;
+}
+
+/* ---------------------------------------------------------------- core services */
+static void core_log(enum retro_log_level level, const char *fmt, ...)
+{
+	va_list ap;
+	if (level < RETRO_LOG_INFO) return;
+	va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
+}
+
+static bool environment(unsigned cmd, void *data)
+{
+	static char saves[512], system_dir[512];
+	switch (cmd) {
+	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: format = *(enum retro_pixel_format *)data; return format <= RETRO_PIXEL_FORMAT_RGB565;
+	case RETRO_ENVIRONMENT_GET_CAN_DUPE: *(bool *)data = true; return true;
+	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:	/* BIOS files, if a core wants them */
+		snprintf(system_dir, sizeof(system_dir), "%s/bios", games_dir); *(const char **)data = system_dir; return true;
+	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
+		snprintf(saves, sizeof(saves), "%s/saves", games_dir); *(const char **)data = saves; return true;
+	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((struct retro_log_callback *)data)->log = core_log; return true;
+	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS: return true;
+	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: *(bool *)data = false; return true;
+	case RETRO_ENVIRONMENT_GET_VARIABLE: {
+		struct retro_variable *v = data;
+		size_t n = strlen(v->key);
+		v->value = 0;
+		for (int i = 0; i < noptions; i++)
+			if (!strncmp(options[i], v->key, n) && options[i][n] == '=') v->value = options[i] + n + 1;
+		return v->value != 0;
+	}
+	case RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK:
+		buffer_status = data ? ((struct retro_audio_buffer_status_callback *)data)->callback : 0; return true;
+	case RETRO_ENVIRONMENT_SET_GEOMETRY: av.geometry = *(struct retro_game_geometry *)data; geo.sw = 0; return true;
+	case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+		double rate = av.timing.sample_rate;
+		av = *(struct retro_system_av_info *)data; geo.sw = 0;
+		if (av.timing.sample_rate != rate) { audio_close(); audio_open(av.timing.sample_rate); }
+		return true;
+	}
+	}
+	return false;
+}
+
+static void load_core(const char *path)
+{
+	static char err[300];
+	void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+	if (!h) { snprintf(err, sizeof(err), "Emulator does not start: %s", dlerror()); leave(err); }
+#define SYM(n) do { *(void **)&core.n = dlsym(h, "retro_" #n); if (!core.n) leave("Emulator is not usable: retro_" #n " missing"); } while (0)
+	SYM(init); SYM(deinit); SYM(run); SYM(unload_game); SYM(get_system_info); SYM(get_system_av_info);
+	SYM(set_environment); SYM(set_video_refresh); SYM(set_audio_sample); SYM(set_audio_sample_batch);
+	SYM(set_input_poll); SYM(set_input_state); SYM(load_game); SYM(serialize_size); SYM(serialize);
+	SYM(unserialize); SYM(get_memory_data); SYM(get_memory_size);
+}
+
+/* ---------------------------------------------------------------- saves inside the game (battery) */
+static uint8_t *sram_seen, *sram_writing;
+static bool sram_pending;
+static volatile bool sram_busy;
+static size_t sram_len;
+static char sram_path[540];
+
+static void *sram_writer(void *arg) { (void)arg; write_file(sram_path, sram_writing, sram_len); sram_busy = false; return 0; }
+
+static void sram_open(void)
+{
+	size_t len; uint8_t *d;
+	void *mem = core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+	sram_len = mem ? core.get_memory_size(RETRO_MEMORY_SAVE_RAM) : 0;
+	if (!sram_len) return;
+	snprintf(sram_path, sizeof(sram_path), "%s.sav", save_base);
+	if ((d = read_file(sram_path, &len))) { memcpy(mem, d, len < sram_len ? len : sram_len); free(d); }
+	sram_seen = malloc(sram_len); sram_writing = malloc(sram_len);
+	memcpy(sram_seen, mem, sram_len);
+}
+
+/* Called about once a second: writes once the game has finished changing its save */
+static void sram_check(bool now_please)
+{
+	if (!sram_len) return;
+	void *mem = core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+	bool changed = memcmp(sram_seen, mem, sram_len) != 0;
+	if (changed) { memcpy(sram_seen, mem, sram_len); sram_pending = true; if (!now_please) return; }
+	if (!sram_pending) return;
+	if (now_please) {
+		while (sram_busy) usleep(10000);
+		write_file(sram_path, sram_seen, sram_len);
+		sram_pending = false;
+	} else if (!sram_busy) {
+		pthread_t t;
+		memcpy(sram_writing, sram_seen, sram_len);
+		sram_busy = true; sram_pending = false;
+		if (pthread_create(&t, 0, sram_writer, 0)) { sram_busy = false; sram_pending = true; } else pthread_detach(t);
+	}
+}
+
+/* ---------------------------------------------------------------- save states */
+typedef struct { char magic[4]; uint32_t size; uint16_t thumb[THUMB_W * THUMB_H]; } state_head_t;
+
+static const char *state_path(int slot)
+{
+	static char p[540];
+	snprintf(p, sizeof(p), "%s.state%d", save_base, slot + 1);
+	return p;
+}
+
+static bool state_save(int slot)
+{
+	size_t n = core.serialize_size();
+	state_head_t *h = calloc(1, sizeof(*h) + n);
+	if (!h) return false;
+	memcpy(h->magic, "RPS1", 4); h->size = n;
+	for (int y = 0; y < THUMB_H && fw; y++) for (int x = 0; x < THUMB_W; x++) h->thumb[y * THUMB_W + x] = frame[y * fh / THUMB_H * fw + x * fw / THUMB_W];
+	bool ok = core.serialize(h + 1, n) && write_file(state_path(slot), h, sizeof(*h) + n);
+	free(h);
+	return ok;
+}
+
+static bool state_load(int slot)
+{
+	size_t len; state_head_t *h = read_file(state_path(slot), &len);
+	bool ok = h && len > sizeof(*h) && !memcmp(h->magic, "RPS1", 4) && len == sizeof(*h) + h->size && core.unserialize(h + 1, h->size);
+	free(h);
+	return ok;
+}
+
+static bool state_thumb(int slot, uint16_t *px)
+{
+	state_head_t h; FILE *f = fopen(state_path(slot), "rb");
+	bool ok = f && fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, "RPS1", 4);
+	if (f) fclose(f);
+	if (ok) memcpy(px, h.thumb, sizeof(h.thumb));
+	return ok;
+}
+
+/* ---------------------------------------------------------------- main */
+#ifndef HOST
+/* A core that asks for too much memory should get NULL, not have the game killed later */
+static void limit_memory(void)
+{
+	long avail = 0, data = 0; char line[128];
+	FILE *f = fopen("/proc/meminfo", "r");
+	while (f && fgets(line, sizeof(line), f)) sscanf(line, "MemAvailable: %ld", &avail);
+	if (f) fclose(f);
+	f = fopen("/proc/self/status", "r");
+	while (f && fgets(line, sizeof(line), f)) sscanf(line, "VmData: %ld", &data);
+	if (f) fclose(f);
+	if (avail > 12288) {	/* while the game loads, hold back 3 MB for menu and saving */
+		struct rlimit r = { (data + avail - 8192) * 1024, (data + avail - 5120) * 1024 };
+		setrlimit(RLIMIT_DATA, &r);
+	}
+}
+static void release_reserve(void) { struct rlimit r; if (!getrlimit(RLIMIT_DATA, &r)) { r.rlim_cur = r.rlim_max; setrlimit(RLIMIT_DATA, &r); } }
+#endif
+
+int main(int argc, char **argv)
+{
+	struct retro_system_info info = { 0 };
+	struct retro_game_info game = { 0 };
+	size_t len = 0;
+
+	if (argc < 5) { fprintf(stderr, "usage: retropod-play GAMES_DIR CORE ROM TITLE [OPTION=VALUE ...]\n"); return 2; }
+	games_dir = argv[1]; rom = argv[3]; options = argv + 5; noptions = argc - 5;
+	settings_load(games_dir);
+	if (!display_open()) return 1;
+	input_open();
+	const char *name = strrchr(rom, '/'); name = name ? name + 1 : rom;
+	const char *dot = strrchr(name, '.');
+	snprintf(save_base, sizeof(save_base), "%s/saves", games_dir); mkdir(save_base, 0755);
+	snprintf(save_base, sizeof(save_base), "%s/saves/%.*s", games_dir, dot ? (int)(dot - name) : (int)strlen(name), name);
+
+	load_core(argv[2]);
+#ifndef HOST
+	limit_memory();
+	sys_text(GOVERNOR, "performance");
+#endif
+	core.get_system_info(&info);
+	core.set_environment(environment);
+	core.set_video_refresh(video); core.set_audio_sample(audio_one); core.set_audio_sample_batch(audio_batch);
+	core.set_input_poll(poll_buttons); core.set_input_state(button_state);
+	core.init();
+	game.path = rom;
+	if (!info.need_fullpath) { game.data = read_file(rom, &len); game.size = len; if (!game.data) leave("The game file cannot be read."); }
+	if (!core.load_game(&game)) leave("The emulator cannot open this game file.");
+#ifndef HOST
+	release_reserve();
+#endif
+	core.get_system_av_info(&av);
+	fprintf(stderr, "%s: %s %s, %.3f frames per second, sound %.0f Hz\n", name, info.library_name, info.library_version, av.timing.fps, av.timing.sample_rate);
+	sram_open();
+	settings_apply();
+	audio_open(av.timing.sample_rate);
+	settings_apply();
+	display_refresh((int)(av.timing.fps * 1000 + 0.5));
+
+	menu_t menu = { argv[4], render_frame, state_save, state_load, state_thumb };
+	double next = now(), second = next + 1, stats = next + 10; int frames = 0, low = 0;
+	for (;;) {
+		input_poll();
+		if (pressed & BTN(B_MENU)) {
+			audio_pause();
+			sram_check(true);
+			keep_frame();
+			in_menu = true;
+			bool quit = menu_run(&menu);
+			in_menu = false;
+			if (quit) break;
+			held = 0; geo.sw = 0; next = now(); stats = next + 10; frames = low = 0;
+			settings_apply();
+		}
+		int f = audio_fill();
+		if (buffer_status) buffer_status(f >= 0, f < 0 ? 0 : f, f >= 0 && f < 25);
+		core.run();
+		frames++; low += f >= 0 && f < 25;
+		double t = now();
+		if (f < 0) {	/* no sound device: keep time with the clock */
+			next += 1 / av.timing.fps;
+			if (next < t - 0.1) next = t;
+#ifndef HOST
+			else if (next > t) usleep((next - t) * 1e6);
+#endif
+		}
+		if (t >= second) { second = t + 1; sram_check(false); }
+		if (t >= stats) { fprintf(stderr, "%.1f frames per second, sound buffer %d %%, %d frames behind\n", frames / (t - stats + 10), f, low); stats = t + 10; frames = low = 0; }
+	}
+	sram_check(true);
+	audio_close();
+	core.unload_game();
+	core.deinit();
+	leave(0);
+}

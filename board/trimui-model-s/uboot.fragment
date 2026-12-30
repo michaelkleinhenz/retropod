@@ -1,0 +1,10 @@
+# Applied on top of lctech_pi_f1c200s_defconfig: same chip, DRAM clock (156 MHz)
+# and console (UART1 on PA2/PA3) as the Model S.
+# CONFIG_ENV_IS_IN_FAT is not set
+# CONFIG_ENV_IS_IN_SPI_FLASH is not set
+CONFIG_ENV_IS_NOWHERE=y
+CONFIG_BOOTDELAY=0
+CONFIG_CMD_GPIO=y
+CONFIG_USE_BOOTCOMMAND=y
+# Backlight (PE6) on as soon as U-Boot runs, then boot from the FAT partition.
+CONFIG_BOOTCOMMAND="gpio set PE6; setenv bootargs console=ttyS0,115200 panic=10; load mmc 0:1 0x80008000 zImage && load mmc 0:1 0x81c00000 model-s.dtb && bootz 0x80008000 - 0x81c00000"
