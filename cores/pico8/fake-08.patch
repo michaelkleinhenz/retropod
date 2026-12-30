@@ -1,0 +1,176 @@
+diff --git a/source/Audio.cpp b/source/Audio.cpp
+index 6a41fef..c2d4383 100644
+--- a/source/Audio.cpp
++++ b/source/Audio.cpp
+@@ -351,8 +351,7 @@ void Audio::launch_sfx(int16_t sfx, int16_t chan, float offset, float length, bo
+ 
+ static float key_to_freq(float key)
+ {
+-    using std::exp2;
+-    return 440.f * exp2((key - 33.f) / 12.f);
++    return key_frequency((int)key);
+ }
+ 
+ int16_t Audio::getCurrentSfxId(int channel){
+diff --git a/source/Audio.h b/source/Audio.h
+index fa382be..1b62ebf 100644
+--- a/source/Audio.h
++++ b/source/Audio.h
+@@ -88,6 +88,7 @@ enum
+ 
+ 
+ class Audio {
++    public:
+     PicoRam* _memory;
+     audioState_t _audioState;
+     bool _paused;
+diff --git a/source/host.h b/source/host.h
+index 6aceffb..c77d517 100644
+--- a/source/host.h
++++ b/source/host.h
+@@ -58,6 +58,7 @@ enum BgColorOption {
+ };
+ 
+ class Host {
++    public:
+     uint8_t currKDown;
+     uint8_t currKHeld;
+ 	
+diff --git a/source/hostCommonFunctions.cpp b/source/hostCommonFunctions.cpp
+index 96b255f..9cdfc9e 100644
+--- a/source/hostCommonFunctions.cpp
++++ b/source/hostCommonFunctions.cpp
+@@ -197,55 +197,7 @@ void Host::saveSettingsIni(){
+ 	}
+ }
+ 
+-std::string Host::getCartDataFile(std::string cartDataKey) {
+-    return _logFilePrefix + "cdata/" + cartDataKey + ".p8d.txt";
+-}
+-
+-std::string Host::getCartDataFileContents(std::string cartDataKey) {
+-    return get_file_contents(getCartDataFile(cartDataKey));
+-}
+-
+-void Host::saveCartData(std::string cartDataKey, std::string contents) {
+-    FILE * file = freopen(getCartDataFile(cartDataKey).c_str(), "w", stderr);
+-    if( file != NULL ) {
+-		//Initialize data
+-        fprintf(file, "%s", contents.c_str());
+-		
+-        fflush(file);
+-        
+-        fclose(file);
+-	}
+-}
+-
+-size_t Host::getFileContents(std::string fileName, char* buffer) {
+-	std::string absPath = _logFilePrefix + "cdata/" + fileName;
+-    //get_file_bin_contents(absPath, buffer, length);
+-	FILE * file = freopen(absPath.c_str(), "rb", stderr);
+-    if( file != NULL ) {
+-		//Initialize data
+-		size_t len;
+-		fread(&len, sizeof(len), 1, file);
+-		fread(buffer, sizeof(char), len, file);
+-        
+-        fclose(file);
+-
+-		return len;
+-	}
+-
+-	return 0;
+-}
+-
+-void Host::writeBufferToFile(std::string fileName, char* buffer, size_t length) {
+-	std::string absPath = _logFilePrefix + "cdata/" + fileName;
+-    FILE * file = freopen(absPath.c_str(), "w", stderr);
+-    if( file != NULL ) {
+-		//Initialize data
+-		fwrite(&length, sizeof(length), 1, file);
+-		fwrite(buffer, sizeof(char), length, file);
+-        
+-        fclose(file);
+-	}
+-}
++// Cart data: defined by the RetroPod core
+ 
+ //settings
+ 
+diff --git a/source/p8GlobalLuaFunctions.h b/source/p8GlobalLuaFunctions.h
+index 3158b96..791c7cc 100644
+--- a/source/p8GlobalLuaFunctions.h
++++ b/source/p8GlobalLuaFunctions.h
+@@ -217,8 +217,7 @@ __f08_menu_items = {
+     {nil, nil},
+     {nil, nil},
+     {"reset cart", __resetcart},
+-    {"exit to menu", __loaddefaultcart},
+-    {"exit to settings", __loadsettingscart}
++    {"quit", __loaddefaultcart},
+ }
+ 
+ __f08_menu_selected = 0
+@@ -341,7 +340,7 @@ eris.original_G = {}
+ eris.init_persist_all = function()
+   -- lua pairs is not sorted. The order is actually random, changes on every execution (wtf?)
+   
+-  eris.settings("path", true)
++  eris.settings("path", false) -- true is only good for error messages, and slow
+   
+   local keyset={}
+   local n=0
+@@ -547,8 +546,8 @@ function __z8_run_cart(cart_code)
+                     if (_update) _update()
+                 end
+                 if _draw then
+-                    _draw()
+-                    flip()
++                    if stat(-125) == 0 then _draw() end
++                    yield()
+                 else
+                     yield()
+                 end
+@@ -624,6 +623,7 @@ function __z8_tick()
+         __z8_stopped = false -- FIXME: what now?
+     elseif not ret then
+         printh(tostr(err))
++        __last_error = tostr(err)
+         -- Return to menu on error
+         __loaddefaultcart()
+         return -1
+diff --git a/source/picoluaapi.cpp b/source/picoluaapi.cpp
+index 721abb7..2948ab2 100644
+--- a/source/picoluaapi.cpp
++++ b/source/picoluaapi.cpp
+@@ -13,6 +13,8 @@ using namespace std;
+ #include "printHelper.h"
+ #include "emojiconversion.h"
+ 
++extern int pico8_skip;
++
+ //extern "C" {
+   #include <lua.h>
+   #include <lualib.h>
+@@ -821,6 +823,9 @@ int stat(lua_State *L) {
+     int n = (int)lua_tonumber(L, 1);
+ 
+     switch(n){
++        case -125: // RetroPod: leave out drawing this frame
++            lua_pushnumber(L, pico8_skip);
++            return 1;
+         //0 memory usage
+         case 0:
+             //TODO: get from z8lua
+diff --git a/source/vm.h b/source/vm.h
+index 7206d7f..1fd5c70 100644
+--- a/source/vm.h
++++ b/source/vm.h
+@@ -19,6 +19,7 @@ using namespace std;
+ using namespace z8;
+ 
+ class Vm {
++    public:
+     Host* _host;
+     PicoRam* _memory;
+     uint8_t _drawStateCopy[64];

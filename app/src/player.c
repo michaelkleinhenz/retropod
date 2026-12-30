@@ -256,6 +256,7 @@ static void core_log(enum retro_log_level level, const char *fmt, ...)
 	va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
 }
 
+static bool core_stops;		/* the core has nothing more to play */
 static char core_error[256];	/* what the core itself has to say when it cannot start a game */
 
 /* A core that has long work to do before the game starts shows how far it is */
@@ -292,6 +293,7 @@ static bool environment(unsigned cmd, void *data)
 		else if (m->level == RETRO_LOG_ERROR) snprintf(core_error, sizeof(core_error), "%s", m->msg);
 		return true;
 	}
+	case RETRO_ENVIRONMENT_SHUTDOWN: core_stops = true; return true;
 	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((struct retro_log_callback *)data)->log = core_log; return true;
 	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS: return true;
 	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: *(bool *)data = false; return true;
@@ -417,13 +419,16 @@ static bool played;		/* a button was used since then */
 static bool overdue;		/* the game has saved, but no snapshot shows it yet */
 static size_t state_size;
 
+static double snap_cost;	/* seconds the last one held up the game */
+
 static bool snapshot(void)
 {
+	const double start = now();
 	void *state; snap_t *s = core_px && fw ? resume_next(&state) : 0;
 	if (!s) return false;
 	if (core.serialize_size() > state_size) return false;
 	memset(state, 0, state_size);
-	if (!core.serialize(state, state_size)) return false;
+	if (!core.serialize(state, state_size)) { snapped = now(); return false; }	/* not in every frame again */
 	for (int y = 0; y < SNAP_H; y++) {
 		const uint16_t *p = (const uint16_t *)((const char *)core_px + (y * fh / SNAP_H) * core_pitch);
 		for (int x = 0; x < SNAP_W; x++) s->picture[y * SNAP_W + x] = p[x * fw / SNAP_W];
@@ -431,6 +436,7 @@ static bool snapshot(void)
 	s->x = geo.dx; s->y = geo.dy; s->w = geo.dw; s->h = geo.dh;
 	resume_write();
 	snapped = now(); played = overdue = false;
+	snap_cost = snapped - start;
 	return true;
 }
 
@@ -443,7 +449,8 @@ static void snapshot_check(void)
 	static double touched;
 	double t = now(), since = t - snapped;
 	if (held) { touched = t; played = true; }
-	if (overdue || since > (played ? 15 : 60) || (played && since > 4 && t - touched > 1)) snapshot();
+	const int lazy = snap_cost > 0.04 ? 3 : 1;	/* one that can be felt comes less often */
+	if (overdue || since > (played ? 15 : 60) * lazy || (played && since > 4 * lazy && t - touched > lazy)) snapshot();
 }
 
 /* A game that goes on in the middle of the action holds its breath until the player is ready */
@@ -587,6 +594,7 @@ int main(int argc, char **argv)
 		int f = audio_fill();
 		if (buffer_status) buffer_status(f >= 0, f < 0 ? 0 : f, f >= 0 && f < 25);
 		core.run();
+		if (core_stops) break;
 		frames++; low += f >= 0 && f < 25;
 		double t = now();
 		if (f < 0) {	/* no sound device: keep time with the clock */
@@ -604,5 +612,5 @@ int main(int argc, char **argv)
 	audio_close();
 	core.unload_game();
 	core.deinit();
-	leave(0);
+	leave(core_stops && core_error[0] ? core_error : 0);
 }

@@ -15,7 +15,7 @@ Add a game
     box: art/mygame-box.jpg            front of the box
     screenshot: art/mygame-screen.png
     type: GBA                          GBA, GB, GBC, NES, SNES, GENESIS, SMS,
-                                       GG, TG16 or NEOGEO
+                                       GG, TG16, NEOGEO or PICO8
     rom: roms/mygame.gba
 
   Or let the script "addgame.py" from the project do it: it looks the game up
@@ -27,6 +27,7 @@ Add a game
 
   Neo Geo games also need the BIOS: put neogeo.zip into "bios". A game gets
   unpacked when you start it for the first time. The large ones take a while.
+  PICO-8 carts work as .p8.png or .p8. A .p8.png needs no box picture: it is one.
   If a SNES game stutters, try the type SNES-LIGHT.
 
 Buttons
@@ -49,10 +50,12 @@ Buttons
   NES, Game Boy A and B are A and B
   SMS, GG       A is 1, B is 2
   Neo Geo       A, B, X, Y are A, B, C, D. Select inserts a coin
+  PICO-8        A or Y is O, B or X is X. Start opens the cart's own menu
 
 Folders
   saves         saved games (.sav) and save states (.state1 to .state5),
                 named after the game file: mygame.gba.sav
+                PICO-8 carts keep their records in saves/pico-8
   bios          neogeo.zip, for Neo Geo games
   cache         unpacked Neo Geo games. May be deleted at any time
   cores         optional: more emulators, see systems.yaml in the project

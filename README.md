@@ -11,7 +11,7 @@ one shelf with all your games, whatever console they came from.
 - Runs entirely from the SD card. The internal flash driver is left out, so stock
   stays untouched: remove the card to get it back
 - Plays GBA, Game Boy (Color), NES, SNES, Genesis / Mega Drive, Master System, Game Gear,
-  TurboGrafx-16 / PC Engine and Neo Geo games; more can be added
+  TurboGrafx-16 / PC Engine and Neo Geo games and PICO-8 carts; more can be added
 - The art of your games is the interface: the screenshot fills the screen, the boxes stand
   on a shelf and can be turned around. Left alone for 25 seconds, it shows off your
   games one by one; after four minutes it goes dark to save the battery
@@ -35,6 +35,7 @@ RetroPod asks for the four once, on its first start; "Set up buttons" in the set
 | NES, Game Boy | A | B | | | | |
 | Master System, Game Gear | 1 | 2 | | | | |
 | Neo Geo | A | B | C | D | | |
+| PICO-8 | 🅾️ | ❎ | ❎ | 🅾️ | | |
 
 On the shelf **Up** switches between all games and your favorites, **Select** picks a
 surprise and **Menu** opens the settings. Favorites and the filter are kept on the card
@@ -66,6 +67,8 @@ Games are described in `games.yaml`; see `demo/card/README.txt`. `type` is one o
 | `TG16` | .pce | [Beetle PCE Fast](https://github.com/libretro/beetle-pce-fast-libretro) |
 | `NEOGEO` | .zip | `cores/neogeo`, built on [GnGeo](https://github.com/dciabrin/gngeo) |
 
+| `PICO8` | .p8.png, .p8 | `cores/pico8`, built on [FAKE-08](https://github.com/jtothebell/fake-08) |
+
 SNES games with an additional processor in the cartridge (such as Super FX) may be too slow.
 
 ```yaml
@@ -92,6 +95,13 @@ games:
 - **Select** inserts a coin, **Start** begins. `neogeo_machine: console` in `systems.yaml` is the
   home machine instead, which needs a BIOS of its own in `neogeo.zip` (`neo-epo.bin` or `neo-po.bin`).
 
+### PICO-8
+
+Carts work as they come from the [PICO-8 BBS](https://www.lexaloffle.com/bbs/?cat=7). A `.p8.png` is a
+picture of its own cartridge, so it is also the box on the shelf. Carts that use the mouse or
+keyboard are of little use here, and FAKE-08 does not know every trick of PICO-8. **Start** opens the
+cart's own menu. What a cart remembers, such as records, is in `saves/pico-8`.
+
 ### From ScreenScraper
 
 `tools/addgame.py` looks a game file up on [ScreenScraper](https://www.screenscraper.fr)
@@ -100,6 +110,7 @@ and adds the game, its pictures, texts and the YAML entry to the card:
     tools/addgame.py --setup                      # once
     tools/addgame.py "Some Game (Europe).gba" another.md
     tools/addgame.py neogeo.zip                   # goes to the bios folder
+    tools/addgame.py celeste.p8.png               # needs no account
 
 It needs Python 3.8, your free ScreenScraper account and the program
 [Skyscraper](https://github.com/Gemba/skyscraper), which does the asking: ScreenScraper
@@ -108,6 +119,8 @@ answers only programs whose author is registered there. On Linux download Skyscr
 next to `addgame.py`. An installed `Skyscraper` is found as well. Without Skyscraper the
 script needs a developer login of your own (`devid` and `devpassword` in its
 settings file `~/.config/retropod/screenscraper.ini`).
+
+PICO-8 carts are not looked up: name, author and picture are in the cart itself.
 
 Your password stays on your computer. ScreenScraper's content is licensed CC BY-NC-SA:
 fine for your own card, not for sharing cards or images that contain it.
@@ -139,6 +152,7 @@ Built-in ones are in `app/systems.yaml`. Menu, save states and scaling come with
 | `app/` | Startup picture, shelf, player with in-game menu |
 | `board/trimui-model-s/` | Device tree, display driver, kernel and U-Boot settings, startup |
 | `cores/neogeo/` | The Neo Geo emulator: GnGeo's machine as a libretro core that reads games from the card |
+| `cores/pico8/` | The PICO-8 player: FAKE-08 with sound in whole numbers, for a processor without floating point |
 | `demo/card/` | The files a new card starts with. It has no games |
 | `demo/starfall/` | A small GBA test game. It is not part of the image |
 | `docs/hardware.md` | Everything known about the hardware |
@@ -154,7 +168,8 @@ flex bison bc swig libssl-dev libgnutls28-dev python3-dev python3-setuptools
 device-tree-compiler mtools dosfstools fdisk g++-arm-linux-gnueabi unzip`. Unpack into one folder: `linux-6.18.71`,
 `u-boot-2026.07`, `busybox-1_36_1`, `tinyalsa-2.0.0`, and clones of `stb`, `libyaml`,
 `gpsp`, `picodrive` (with submodules), `beetle-pce-fast-libretro`, `gambatte-libretro`,
-`libretro-fceumm`, `snes9x2005`, `snes9x2002` and `gngeo` (dciabrin's). Then:
+`libretro-fceumm`, `snes9x2005`, `snes9x2002` `gngeo` (dciabrin's) and
+`fake-08` (jtothebell's, with submodules). Then:
 
     scripts/build.sh FOLDER
 
@@ -180,7 +195,7 @@ overwritten in turn, so one of them is always complete. Quitting a game in its m
 ## Licences
 
 RetroPod is GPL-2.0-or-later. It uses gpSP, Beetle PCE Fast, Gambatte, FCEUmm and BusyBox (GPL-2.0), Linux and U-Boot
-(GPL-2.0), tinyalsa (BSD), libyaml (MIT), stb (public domain), glibc (LGPL-2.1) and
+(GPL-2.0), tinyalsa (BSD), libyaml (MIT), stb (public domain), glibc (LGPL-2.1) FAKE-08 and z8lua (MIT) and
 the font Barlow Semi Condensed (OFL, see `app/fonts/OFL.txt`). The USB FIFO patch comes
 from [f1c200s-framework](https://github.com/wdalmut/f1c200s-framework) (GPL-2.0-or-later).
 

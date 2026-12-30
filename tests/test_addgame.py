@@ -206,6 +206,22 @@ class AddGame(unittest.TestCase):
         self.assertEqual(content(os.path.join(self.card, 'bios/neogeo.zip')), b'PK bios')
         self.assertEqual(len(self.games()), 2)
 
+    def test_pico8_needs_no_account(self):
+        code = b'-- star quest\n-- by someone\n\nfunction _draw() cls() end\n'
+        data = bytes(0x4300) + code + bytes(0x8020 - 0x4300 - len(code))
+        px = [bytes(v for d in data[y * 160:y * 160 + 160] for v in (0x40 | d >> 4 & 3, 0x80 | d >> 2 & 3, d & 3, 0xfc | d >> 6)) for y in range(205)]
+        chunk = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+        up = b''.join(b'\2' + bytes(a - b & 255 for a, b in zip(r, px[y - 1] if y else bytes(640))) for y, r in enumerate(px))    # filter "up"
+        cart = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 160, 205, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(up)) + chunk(b'IEND', b'')
+        text = 'pico-8 cartridge // http://www.pico-8.com\nversion 41\n__lua__\nx=1\n__label__\n' + ('08' * 64 + '\n') * 128 + '__gfx__\n00\n'
+        r = self.run_tool(self.file('sq-3.p8.png', cart), self.file('moon_walk-2.p8', text.encode()), self.file('no.p8.png', b'text'), SCREENSCRAPER_SSID='', SCREENSCRAPER_DEVID='')
+        self.assertIn('2 added, 1 not added', r.stdout, r.stderr)
+        one, two = self.games()[1:]
+        self.assertEqual(one, {'title': 'Star Quest', 'publisher': 'someone', 'box': 'roms/sq-3.p8.png', 'screenshot': 'art/star-quest-pico8-screenshot.png', 'type': 'PICO8', 'rom': 'roms/sq-3.p8.png'})
+        self.assertEqual(two, {'title': 'Moon Walk', 'screenshot': 'art/moon-walk-pico8-screenshot.png', 'type': 'PICO8', 'rom': 'roms/moon_walk-2.p8'})
+        self.assertEqual(content(os.path.join(self.card, one['screenshot']))[16:24], struct.pack('>II', 256, 256))
+        self.assertEqual(Server.seen, [])
+
     def test_unknown(self):
         f = self.file('Nothing.gba', b'zzz')
         r = self.run_tool(f, self.file('Junk.gba', b'abc'), self.file('data.bin', b'abc'), self.file('text.txt', b''))

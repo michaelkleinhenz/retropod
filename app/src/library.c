@@ -78,6 +78,8 @@ int library_load(const char *dir, game_t **games, char *error, int size)
 		g->description = str(&d, m, "description"); g->type = str(&d, m, "type");
 		g->logo = path(&d, m, "logo", dir); g->box = path(&d, m, "box", dir);
 		g->screenshot = path(&d, m, "screenshot", dir); g->rom = path(&d, m, "rom", dir);
+		size_t len = strlen(g->rom);	/* a PICO-8 cartridge is a picture of itself */
+		if (!*g->box && len > 4 && !strcasecmp(g->rom + len - 4, ".png")) { free(g->box); g->box = strdup(g->rom); }
 		if (!*g->title) { char *s = strrchr(g->rom, '/'); free(g->title); g->title = strdup(s ? s + 1 : "Untitled"); }
 	}
 	yaml_document_delete(&d);

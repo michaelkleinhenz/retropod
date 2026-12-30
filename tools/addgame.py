@@ -50,6 +50,7 @@ SYSTEMS = {
     'SMS': (2, 'mastersystem', ('.sms',)),
     'GG': (21, 'gamegear', ('.gg',)),
     'NEOGEO': (142, 'neogeo', ('.zip',)),
+    'PICO8': (234, 'pico8', ('.p8.png', '.p8')),    # not looked up: a cartridge knows its name and picture
 }
 PAUSE = 1.2             # seconds between requests, as ScreenScraper asks for
 PICTURES = {            # field: (kinds in order of preference, largest width)
@@ -406,6 +407,8 @@ def read_game(path, wanted):
 def system_of(name, content, wanted):
     if wanted:
         return wanted
+    if name.lower().endswith(SYSTEMS['PICO8'][2]):
+        return 'PICO8'
     ext = os.path.splitext(name)[1].lower()
     if ext == '.bin' and content[0x100:0x104] != b'SEGA':
         raise Problem('a .bin file can be many things; name the type, for example --type GENESIS')
@@ -413,6 +416,182 @@ def system_of(name, content, wanted):
         if ext in exts:
             return kind
     raise Problem(f'files ending in "{ext}" are not supported. Known: ' + ' '.join(e for *_, x in SYSTEMS.values() for e in x))
+
+
+# ---------------------------------------------------------------- PICO-8 cartridges
+
+PALETTE = bytes.fromhex(
+    '0000001d2b537e2553008751ab52365f574fc2c3c7fff1e8ff004dffa300ffec2700e43629adff83769cff77a8ffccaa'
+    '291814111d35422136125359742f2949333ba28879f3ef7dbe1250ff6c24a8e72e00b54e065ab5754665ff6e59ff9d81')
+
+
+def read_png(data):
+    """Size and RGBA rows of an ordinary PNG file, with nothing but Python"""
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        raise Problem('this is not a PNG file')
+    at, packed, head = 8, b'', None
+    while at + 8 <= len(data):
+        size, kind = int.from_bytes(data[at:at + 4], 'big'), data[at + 4:at + 8]
+        body = data[at + 8:at + 8 + size]
+        if kind == b'IHDR':
+            head = body
+        elif kind == b'IDAT':
+            packed += body
+        at += 12 + size
+    if not head or head[8:] != b'\x08\x06\x00\x00\x00':
+        raise Problem('this picture is not a PICO-8 cartridge')
+    w, h = int.from_bytes(head[:4], 'big'), int.from_bytes(head[4:8], 'big')
+    if (w, h) != (160, 205):
+        raise Problem('this picture is not a PICO-8 cartridge')
+    try:
+        raw = zlib.decompress(packed)
+    except zlib.error:
+        raise Problem('the file is damaged') from None
+    n, rows, above = w * 4, [], bytes(w * 4)
+    if len(raw) < (n + 1) * h:
+        raise Problem('the file is damaged')
+    for y in range(h):
+        mode, row = raw[y * (n + 1)], bytearray(raw[y * (n + 1) + 1:(y + 1) * (n + 1)])
+        for i in range(n):
+            a, b, c = row[i - 4] if i > 3 else 0, above[i], above[i - 4] if i > 3 else 0
+            if mode == 1:
+                row[i] = row[i] + a & 255
+            elif mode == 2:
+                row[i] = row[i] + b & 255
+            elif mode == 3:
+                row[i] = row[i] + (a + b) // 2 & 255
+            elif mode == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                row[i] = row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c) & 255
+        rows.append(bytes(row))
+        above = rows[-1]
+    return w, h, rows
+
+
+def make_png(w, h, rows):
+    def chunk(kind, body):
+        return len(body).to_bytes(4, 'big') + kind + body + zlib.crc32(kind + body).to_bytes(4, 'big')
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', w.to_bytes(4, 'big') + h.to_bytes(4, 'big') + b'\x08\x02\x00\x00\x00')
+            + chunk(b'IDAT', zlib.compress(b''.join(b'\0' + r for r in rows), 9)) + chunk(b'IEND', b''))
+
+
+def unpack_code(d, enough=2000):
+    """The start of a cartridge's program: plain, or packed in the old or the new way"""
+    if d[:4] == b':c:\0':
+        letters = b'\n 0123456789abcdefghijklmnopqrstuvwxyz!#%(){}[]<>+=/*:;.,~_'
+        out, at, size = bytearray(), 8, d[4] << 8 | d[5]
+        while len(out) < min(size, enough) and at + 1 < len(d):
+            c = d[at]
+            at += 1
+            if c == 0:
+                out.append(d[at])
+                at += 1
+            elif c <= 0x3b:
+                out.append(letters[c - 1])
+            else:
+                back, n = (c - 0x3c) * 16 + (d[at] & 15), (d[at] >> 4) + 2
+                at += 1
+                if not 0 < back <= len(out):
+                    break
+                for _ in range(n):
+                    out.append(out[-back])
+        return bytes(out)
+    if d[:4] == b'\0pxa':
+        size, at = d[4] << 8 | d[5], 64
+        table, out = list(range(256)), bytearray()
+
+        def bits(n):
+            nonlocal at
+            v = 0
+            for i in range(n):
+                v |= (d[at >> 3] >> (at & 7) & 1) << i
+                at += 1
+            return v
+        try:
+            while len(out) < min(size, enough):
+                if bits(1):
+                    extra = 0
+                    while bits(1):
+                        extra += 1
+                    c = table.pop(bits(4 + extra) + (((1 << extra) - 1) << 4))
+                    table.insert(0, c)
+                    out.append(c)
+                else:
+                    width = (5 if bits(1) else 10) if bits(1) else 15
+                    back = bits(width) + 1
+                    if width == 10 and back == 1:       # plain bytes up to a zero
+                        while True:
+                            c = bits(8)
+                            if not c:
+                                break
+                            out.append(c)
+                        continue
+                    n = 3
+                    while True:
+                        part = bits(3)
+                        n += part
+                        if part != 7:
+                            break
+                    if back > len(out):
+                        break
+                    for _ in range(n):
+                        out.append(out[-back])
+        except IndexError:
+            pass
+        return bytes(out)
+    return d.split(b'\0')[0]
+
+
+def read_cart(name, content):
+    """Title, author, picture and the cartridge's face, all from the file itself"""
+    rows = None
+    if name.lower().endswith('.png'):
+        w, h, px = read_png(content)
+        data = bytes((p[i + 3] & 3) << 6 | (p[i] & 3) << 4 | (p[i + 1] & 3) << 2 | p[i + 2] & 3 for p in px for i in range(0, w * 4, 4))
+        code = unpack_code(data[0x4300:0x8000]).decode('latin-1')
+        rows = [b''.join(bytes(v & 0xfc | v >> 6 for v in p[i:i + 3]) * 2 for i in range(64, 64 + 512, 4)) for p in px[24:152]]
+    else:
+        text = content.decode('utf-8', 'replace').replace('\r\n', '\n')
+        if not text.startswith('pico-8 cartridge'):
+            raise Problem('this is not a PICO-8 cartridge')
+        code = (re.search(r'^__lua__\n(.*?)(?=^__\w+__$|\Z)', text, re.M | re.S) or ['', ''])[1]
+        label = re.search(r'^__label__\n((?:[0-9a-v]{128}\n){128})', text, re.M)
+        if label:
+            rows = [b''.join(PALETTE[int(c, 32) * 3:int(c, 32) * 3 + 3] * 2 for c in line) for line in label[1].split()]
+    # By custom a program starts with its name and author: "-- star quest", "-- by someone"
+    notes = []
+    for line in code.splitlines():
+        if line.strip() and not line.startswith('--'):
+            break
+        line = re.sub(r'[^\x20-\x7e]', '', line).strip(' -=*[]').strip()
+        if line:
+            notes.append(line)
+    title = notes[0] if notes and len(notes[0]) <= 40 and not re.match(r'(?i)by\b|v?\d|todo\b|http', notes[0]) else ''
+    author = next((m[1].strip() for m in (re.match(r'(?i)(?:\(c\)\s*)?(?:made |written |a game |created )?by:?\s+(.{1,40})$', n) for n in notes[:4]) if m), '')
+    if not title:
+        title = re.sub(r'-\d+$', '', re.sub(r'(?i)\.p8(\.png)?$', '', name)).replace('_', ' ').replace('-', ' ').strip() or name
+    if title.islower() or title.isupper():
+        title = string.capwords(title)
+    return title, author, make_png(256, 256, [r for r in rows for _ in range(2)]) if rows else None
+
+
+def add_cart(name, content, card, games, args):
+    rom = 'roms/' + name
+    if games.find(rom) and not args.force:
+        print('  is already in the list. Use --force to add it again.')
+        return False
+    title, author, picture = read_cart(name, content)
+    title = args.title or title
+    print(f'  {title}' + (f' ({author})' if author else ''))
+    pictures = {f'art/{slug(title)}-pico8-screenshot.png': picture} if picture else {}
+    entry = {'title': title, 'publisher': author, 'year': '', 'description': '', 'logo': '', 'type': 'PICO8', 'rom': rom,
+             'box': rom if name.lower().endswith('.png') else '', 'screenshot': ''.join(pictures)}
+    if args.dry_run:
+        print('  not saved (--dry-run)')
+        return False
+    store(card, games, args, entry, content, pictures)
+    return True
 
 
 def without_header(content, kind):
@@ -538,7 +717,23 @@ def add_bios(path, card):
     print('  is the BIOS that Neo Geo games need. Copied to the bios folder.')
 
 
-def add(path, card, games, scraper, args):
+def store(card, games, args, entry, content, pictures):
+    # Files first, the list last: an interrupted run never leaves an entry without its files
+    for folder in ('roms', 'art'):
+        os.makedirs(os.path.join(card, folder), exist_ok=True)
+    rom = entry['rom']
+    target = os.path.join(card, rom)
+    if not (os.path.exists(target) and os.path.getsize(target) == len(content) and open(target, 'rb').read() == content):
+        if os.path.exists(target) and not args.force:
+            raise Problem(f'the card already has a different file {rom}. Rename yours, or replace it with --force.')
+        write(target, content)
+    for file, data in pictures.items():
+        write(os.path.join(card, file), data)
+    games.put(entry)
+    games.save()
+
+
+def add(path, card, games, connection, args):
     if os.path.basename(path).lower() == 'neogeo.zip':
         if not args.dry_run:
             add_bios(path, card)
@@ -546,6 +741,9 @@ def add(path, card, games, scraper, args):
     name, content = read_game(path, args.type)
     kind = system_of(name, content, args.type)
     name = fat_name(name)
+    if kind == 'PICO8':
+        return add_cart(name, content, card, games, args)
+    scraper = connection()
     rom = 'roms/' + name
     if games.find(rom) and not args.force:
         print('  is already in the list. Use --force to look it up again.')
@@ -602,18 +800,7 @@ def add(path, card, games, scraper, args):
         print('  not saved (--dry-run)')
         return False
 
-    # Files first, the list last: an interrupted run never leaves an entry without its files
-    for folder in ('roms', 'art'):
-        os.makedirs(os.path.join(card, folder), exist_ok=True)
-    target = os.path.join(card, rom)
-    if not (os.path.exists(target) and os.path.getsize(target) == len(content) and open(target, 'rb').read() == content):
-        if os.path.exists(target) and not args.force:
-            raise Problem(f'the card already has a different file {rom}. Rename yours, or replace it with --force.')
-        write(target, content)
-    for file, data in pictures.items():
-        write(os.path.join(card, file), data)
-    games.put(entry)
-    games.save()
+    store(card, games, args, entry, content, pictures)
     if kind == 'NEOGEO' and not os.path.exists(os.path.join(card, 'bios', 'neogeo.zip')):
         print('  needs the Neo Geo BIOS, too: addgame.py neogeo.zip copies it to the card')
     return True
@@ -646,11 +833,16 @@ def main():
         if not os.path.isdir(card):
             raise Stop(f'There is no folder {card}.')
         games = GameList(os.path.join(card, 'games.yaml'))
-        scraper = connect()
+        account = []
+
+        def connection():       # only when a game needs it
+            if not account:
+                account.append(connect())
+            return account[0]
         for path in args.files:
             print(os.path.basename(path))
             try:
-                added += add(path, card, games, scraper, args)
+                added += add(path, card, games, connection, args)
             except Stop:
                 raise
             except (Problem, OSError, zipfile.BadZipFile) as e:

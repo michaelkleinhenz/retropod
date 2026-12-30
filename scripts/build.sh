@@ -6,7 +6,7 @@ set -euo pipefail
 LINUX=linux-6.18.71 UBOOT=u-boot-2026.07 BUSYBOX=busybox-1_36_1 TINYALSA=tinyalsa-2.0.0
 STB=stb LIBYAML=libyaml GPSP=gpsp PICODRIVE=picodrive PCE=beetle-pce-fast-libretro
 GAMBATTE=gambatte-libretro FCEUMM=libretro-fceumm SNES=snes9x2005 SNES_LIGHT=snes9x2002
-GNGEO=gngeo
+GNGEO=gngeo FAKE08=fake-08
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 BOARD=$TOP/board/trimui-model-s
 W=$(cd "${1:?build directory missing}" && pwd)
@@ -74,6 +74,8 @@ core $SNES_LIGHT Makefile
 mkdir -p "$W/neogeo-core"
 make -s -C "$TOP/cores/neogeo" GNGEO="$W/$GNGEO" PICODRIVE="$W/$PICODRIVE" OBJ="$W/neogeo-core" OUT="$OUT/cores/neogeo_libretro.so" $J >"$W/neogeo-core.log" 2>&1 ||
 	{ tail -n 20 "$W/neogeo-core.log"; exit 1; }
+make -s -C "$TOP/cores/pico8" FAKE08="$W/$FAKE08" OBJ="$W/pico8-core" OUT="$OUT/cores/pico8_libretro.so" $J >"$W/pico8-core.log" 2>&1 ||
+	{ tail -n 20 "$W/pico8-core.log"; exit 1; }
 cp "$W/$GPSP/gpsp_libretro.so" "$W/$PICODRIVE/picodrive_libretro.so" "$W/$PCE/mednafen_pce_fast_libretro.so" \
 	"$W/$GAMBATTE/gambatte_libretro.so" "$W/$FCEUMM/fceumm_libretro.so" "$W/$SNES/snes9x2005_libretro.so" \
 	"$W/$SNES_LIGHT/snes9x2002_libretro.so" "$OUT/cores/"

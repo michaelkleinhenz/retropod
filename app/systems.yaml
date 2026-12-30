@@ -71,3 +71,9 @@ systems:
     core: neogeo_libretro.so   # A, B, X, Y are the console's A, B, C, D
     options:
       neogeo_machine: arcade   # Select inserts a coin. console: the home machine, if its BIOS is there
+
+  # Cartridges as .p8.png or .p8. The picture of a .p8.png is also its box.
+  - type: PICO8
+    aliases: [PICO-8, Pico 8]
+    core: pico8_libretro.so    # A and Y are the button O, B and X the button X
+    options: {}
