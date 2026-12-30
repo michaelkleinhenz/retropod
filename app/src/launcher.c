@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "art.h"
+#include "audio.h"
 #include "favorites.h"
 #include "library.h"
 #include "menu.h"
@@ -675,6 +676,8 @@ static bool load_library(char *error, size_t n, bool boot)
 	return true;
 }
 
+static void *wake_sound(void *arg) { audio_wake(); return arg; }
+
 int main(int argc, char **argv)
 {
 	char error[300] = "", *status = 0, *text_of_error;
@@ -699,7 +702,7 @@ int main(int argc, char **argv)
 		float t = (float)(now() - start);
 		if (t - asked > 0.2) {
 			asked = t; free(status); status = line_of(STATUS);
-			if (!ready && !access(READY, F_OK)) { ready = true; loaded = load_library(error, sizeof(error), boot); }
+			if (!ready && !access(READY, F_OK)) { run_aside(wake_sound, 0); ready = true; loaded = load_library(error, sizeof(error), boot); }
 		}
 		splash_frame(t, 0, status);
 		screen_show();

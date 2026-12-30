@@ -24,6 +24,6 @@ $(O)/fonts.c: fonts/BarlowSemiCondensed-Medium.ttf fonts/BarlowSemiCondensed-Sem
 $(O)/retropod: src/launcher.c src/splash.c src/usb.c src/art.c src/favorites.c src/resume.c src/library.c $(COMMON) $(wildcard src/*.h)
 	$(CC) $(CFLAGS) src/launcher.c src/splash.c src/usb.c src/art.c src/favorites.c src/resume.c src/library.c $(YAML) $(COMMON) -o $@ $(LDFLAGS) -ldl -lpthread -lm
 
-$(O)/retropod-play: src/player.c src/resume.c $(COMMON) $(wildcard src/*.h)
-	$(CC) $(CFLAGS) src/player.c src/resume.c $(COMMON) -o $@ $(LDFLAGS) -ldl -lpthread -lm
+$(O)/retropod-play: src/player.c src/resume.c src/stretch.c $(COMMON) $(wildcard src/*.h)
+	$(CC) $(CFLAGS) src/player.c src/resume.c src/stretch.c $(COMMON) -o $@ $(LDFLAGS) -ldl -lpthread -lm
 .PHONY: all

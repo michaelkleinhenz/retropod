@@ -7,8 +7,11 @@ void audio_volume(int l) { (void)l; }
 void audio_push(const int16_t *s, size_t n) { (void)s; (void)n; }
 int audio_fill(void) { return -1; }
 void audio_pause(void) {}
+int audio_gaps(void) { return 0; }
+void audio_wake(void) {}
 #else
 #include <stdio.h>
+#include <unistd.h>
 #include <tinyalsa/mixer.h>
 #include <tinyalsa/pcm.h>
 
@@ -53,18 +56,40 @@ bool audio_open(double source_rate)
 	return true;
 }
 
+/* The end of the sound that has been written, and what comes after it */
+static int16_t out_last[2];
+static int fade;		/* frames until the sound is there in full, after a start or a gap */
+static bool resting = true;	/* it has ended on purpose, a gap is nothing to worry about */
+static int gaps;
+#define FADE 240		/* 5 ms: long enough for no click, too short to be noticed */
+
+static void put(int16_t *out, size_t n)
+{
+	for (size_t i = 0; i < n && fade; i += 2) {	/* from the level at which the output stood still */
+		int k = --fade;
+		if (k >= FADE) { out[i] = out_last[0]; out[i + 1] = out_last[1]; continue; }
+		out[i] = (out[i] * (FADE - k) + out_last[0] * k) / FADE;
+		out[i + 1] = (out[i + 1] * (FADE - k) + out_last[1] * k) / FADE;
+		if (!k) break;
+	}
+	if (n && !fade) { out_last[0] = out[n - 2]; out_last[1] = out[n - 1]; }
+	pcm_writei(pcm, out, n / 2);
+}
+
 int audio_fill(void)
 {
 	if (!pcm) return -1;
 	long queued = pcm_get_delay(pcm);	/* fails after an underrun */
 	return queued < 0 ? 0 : queued * 100 / (PERIOD * PERIODS);
 }
+int audio_gaps(void) { int n = gaps; gaps = 0; return n; }
 
 void audio_push(const int16_t *s, size_t frames)
 {
 	static int16_t out[2048];
 	size_t n = 0;
 	if (!pcm || !frames) return;
+	if (resting || pcm_get_delay(pcm) < 0) { if (!resting) gaps++; fade = FADE; resting = false; }
 	/* Up to 0.5 % faster or slower, inaudible, to follow the display */
 	double corr = 1.0 + (audio_fill() - 50) / 50.0 * 0.005;
 	step = (uint32_t)(base_rate * corr / RATE * 65536);
@@ -75,13 +100,49 @@ void audio_push(const int16_t *s, size_t frames)
 		out[n++] = a[0] + ((b[0] - a[0]) * (int)f >> 14);
 		out[n++] = a[1] + ((b[1] - a[1]) * (int)f >> 14);
 		pos += step;
-		if (n == 2048) { pcm_writei(pcm, out, n / 2); n = 0; }
+		if (n == 2048) { put(out, n); n = 0; }
 	}
 	pos -= frames << 16;
 	last[0] = s[frames * 2 - 2]; last[1] = s[frames * 2 - 1];
-	if (n) pcm_writei(pcm, out, n / 2);
+	if (n) put(out, n);
 }
 
-void audio_pause(void) { if (pcm) { pcm_stop(pcm); pcm_prepare(pcm); } }
-void audio_close(void) { if (pcm) pcm_close(pcm); pcm = 0; }
+/* Lets the sound die away. The rest of the buffer still plays, and then there is silence. */
+void audio_pause(void)
+{
+	static int16_t out[2 * (FADE + PERIOD)];
+	if (!pcm || resting) return;
+	for (int i = 0; i < FADE; i++) {
+		out[2 * i] = out_last[0] * (FADE - 1 - i) / FADE;
+		out[2 * i + 1] = out_last[1] * (FADE - 1 - i) / FADE;
+	}
+	if (pcm_get_delay(pcm) >= 0) { fade = 0; put(out, 2 * (FADE + PERIOD)); }
+	last[0] = last[1] = 0;
+	resting = true;
+}
+
+void audio_close(void)
+{
+	if (!pcm) return;
+	audio_pause();
+	long before = -1;
+	for (int i = 0; i < 40; i++) {	/* until it has been played; one that never started does not get shorter */
+		long left = pcm_get_delay(pcm);
+		if (left <= 0 || left == before) break;
+		before = left;
+		usleep(12000);
+	}
+	pcm_close(pcm);
+	pcm = 0;
+}
+
+/* The converter goes on with the first sound and stays on, see /init. Doing that once at the start, with
+ * silence, spares every game the click; and an amplifier behind a converter that is off picks up noise. */
+void audio_wake(void)
+{
+	static const int16_t silence[2 * 2400];
+	if (!audio_open(RATE)) return;
+	audio_push(silence, 2400);
+	audio_close();
+}
 #endif

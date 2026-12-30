@@ -71,6 +71,10 @@ and are in `board/trimui-model-s/linux/drivers/video/fbdev/trimuifb.c`. ID regis
 
 ## Open
 
-- PA1 is driven high by stock and by RetroPod. Probably the speaker amplifier.
+- PA1 is driven high by stock and by RetroPod. Probably the speaker amplifier; the stock kernel has code
+  that turns one on after sound starts and off before it stops, but does not own the pin. To find
+  out: `echo 0 >/sys/class/leds/speaker/brightness` in the service shell while a game plays.
+- Stock leaves HPCOM of the codec off (OM_DACA_CTRL 0xcc02823f while playing). So does RetroPod since
+  30 December 2026; before, it was on.
 - Battery: KEYADC read 45 of 63 with USB connected. Scale unknown, no display yet.
 - USB host mode (USB-C headphones) and sleep.

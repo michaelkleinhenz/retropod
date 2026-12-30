@@ -202,8 +202,10 @@ that has RetroPod already. Commit first: the version is the date and number of t
   the highest stable speed according to [MinUI](https://github.com/shauninman/MinUI-Legacy-Trimui-Model-S)
   for the same device, but it is beyond what the stock firmware uses, needs more battery, and not every
   chip has to manage it. Should a game crash with it, delete its file in `.retropod/games`.
-- **Smoothing** off and **Scaling** "Original" save a little work, too.
-- Frames are left out before the sound breaks up. `.retropod/log.txt` has the numbers for every ten seconds.
+- A SNES game may run better, or worse, with the type `SNES-LIGHT`.
+- **Smoothing** off saves a little work, too.
+- Frames are left out before the sound breaks up. `.retropod/log.txt` has the numbers for every ten seconds,
+  and at the start of a game the measured speed of the processor. 720 MHz is normal.
 
 ## Switching off
 

@@ -1,0 +1,21 @@
+From: RetroPod
+Subject: [PATCH] ASoC: sun4i-codec: hold the last sample on underrun
+
+The player fades out before it stops and fades in from where the output stands. So the
+output must stay where it is in between; going to zero by itself is audible.
+---
+--- a/sound/soc/sunxi/sun4i-codec.c	2026-12-30 22:53:37.631257521 +0100
++++ b/sound/soc/sunxi/sun4i-codec.c	2026-12-30 22:53:37.644627600 +0100
+@@ -475,9 +475,9 @@
+ 				 BIT(SUN4I_CODEC_DAC_FIFOC_FIR_VERSION),
+ 				 val);
+ 
+-	/* Send zeros when we have an underrun */
+-	regmap_field_clear_bits(scodec->reg_dac_fifoc,
+-				BIT(SUN4I_CODEC_DAC_FIFOC_SEND_LASAT));
++	/* Hold the last sample when we have an underrun: a jump to zero is a click */
++	regmap_field_set_bits(scodec->reg_dac_fifoc,
++			      BIT(SUN4I_CODEC_DAC_FIFOC_SEND_LASAT));
+ 
+ 	return 0;
+ };

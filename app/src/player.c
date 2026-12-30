@@ -20,6 +20,7 @@
 #include "gfx.h"
 #include "menu.h"
 #include "resume.h"
+#include "stretch.h"
 #include "ui.h"
 
 static struct {
@@ -113,27 +114,8 @@ static void layout(int w, int h)
 	bool one = settings.scaling == SCALE_ORIGINAL;
 	axis(one ? geo.dw : w, geo.dw, !one && settings.smooth, sx, wx);
 	axis(one ? geo.dh : h, geo.dh, !one && settings.smooth, sy, wy);
+	stretch_prepare(sx, wx, geo.dw);
 	clear_left = 3;
-}
-
-/* Averages of RGB565 pixels, one or two at a time */
-#define AVG1(a, b) (((a) & (b)) + ((((a) ^ (b)) & 0xf7de) >> 1))
-#define AVG2(a, b) (((a) & (b)) + ((((a) ^ (b)) >> 1) & 0x7bef7bef))
-
-static void stretch_line(const uint16_t *s, uint16_t *d)
-{
-	const int n = geo.dw;
-	if (!geo.smooth || geo.scaling == SCALE_ORIGINAL) { for (int i = 0; i < n; i++) d[i] = s[sx[i]]; return; }
-	for (int i = 0; i < n; i++) {
-		const uint16_t *p = s + sx[i];
-		unsigned a = p[0], b, m;
-		switch (wx[i]) {
-		case 0: d[i] = a; break;
-		case 1: b = p[1]; m = AVG1(a, b); d[i] = AVG1(a, m); break;
-		case 2: b = p[1]; d[i] = AVG1(a, b); break;
-		default: b = p[1]; m = AVG1(a, b); d[i] = AVG1(b, m);
-		}
-	}
 }
 
 static void scale(const uint16_t *src, int pitch, uint16_t *dst, int stride)
@@ -152,14 +134,7 @@ static void scale(const uint16_t *src, int pitch, uint16_t *dst, int stride)
 		}
 		if (!w) { memcpy(dst, a, geo.dw * 2); continue; }
 		if (have_b != s + 1) { stretch_line(src + (s + 1) * pitch, (uint16_t *)b); have_b = s + 1; }
-		uint32_t *d = (uint32_t *)dst;	/* dx is even, so this is aligned */
-		int n = geo.dw / 2;
-		if (w == 2) for (int i = 0; i < n; i++) d[i] = AVG2(a[i], b[i]);
-		else {
-			const uint32_t *near = w == 1 ? a : b;
-			for (int i = 0; i < n; i++) { uint32_t m = AVG2(a[i], b[i]); d[i] = AVG2(near[i], m); }
-		}
-		if (geo.dw & 1) dst[geo.dw - 1] = ((uint16_t *)a)[geo.dw - 1];
+		stretch_mix(dst, (uint16_t *)a, (uint16_t *)b, geo.dw, w);	/* dx is even, so dst is on a word boundary */
 	}
 }
 
@@ -628,7 +603,7 @@ int main(int argc, char **argv)
 		}
 		if (t >= second) { second = t + 1; if (sram_check(false)) overdue = true; }
 		snapshot_check();
-		if (t >= stats) { fprintf(stderr, "%.1f frames per second, %.1f shown, sound buffer %d %%, %d frames behind\n", frames / (t - stats + 10), shown / (t - stats + 10), f, low); stats = t + 10; frames = low = shown = 0; }
+		if (t >= stats) { fprintf(stderr, "%.1f frames per second, %.1f shown, sound buffer %d %%, %d frames behind, %d gaps in the sound\n", frames / (t - stats + 10), shown / (t - stats + 10), f, low, audio_gaps()); stats = t + 10; frames = low = shown = 0; }
 	}
 	sram_check(true);
 	audio_close();

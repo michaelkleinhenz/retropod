@@ -25,6 +25,17 @@
 		stdout-path = "serial0:115200n8";
 	};
 
+	/* Driven high by stock as well: speaker amplifier (assumed). As an "LED" it can be switched for
+	 * a test: echo 0 >/sys/class/leds/speaker/brightness */
+	leds {
+		compatible = "gpio-leds";
+		speaker {
+			label = "speaker";
+			gpios = <&pio 0 1 GPIO_ACTIVE_HIGH>; /* PA1 */
+			default-state = "on";
+		};
+	};
+
 	backlight: backlight {
 		compatible = "pwm-backlight";
 		/* Stock: 480 cycles of 24 MHz */
@@ -159,9 +170,9 @@
 };
 
 &codec {
+	/* HPCOM, a reference for headphones without capacitors, stays off as in stock */
 	allwinner,audio-routing =
-		"Headphone", "HP",
-		"Headphone", "HPCOM";
+		"Headphone", "HP";
 	status = "okay";
 };
 
@@ -178,14 +189,6 @@
 };
 
 &pio {
-	/* Driven high by stock as well: speaker amplifier (assumed) */
-	speaker-amp-hog {
-		gpio-hog;
-		gpios = <0 1 GPIO_ACTIVE_HIGH>; /* PA1 */
-		output-high;
-		line-name = "speaker-amp";
-	};
-
 	lcd_serial_rgb_pins: lcd-serial-rgb-pins {
 		pins = "PD3", "PD4", "PD5", "PD6", "PD7", "PD8",
 		       "PD18", "PD20", "PD21";

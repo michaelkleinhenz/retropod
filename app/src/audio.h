@@ -9,4 +9,6 @@ void audio_volume(int level);	/* 0..10 */
 void audio_push(const int16_t *stereo, size_t frames);
 int audio_fill(void);		/* percent of the buffer in use, -1 without sound */
 void audio_pause(void);
+int audio_gaps(void);		/* how often the sound has run dry since the last call */
+void audio_wake(void);		/* once after switching on */
 #endif

@@ -22,6 +22,9 @@ usbdrive shell 2>>$LOG
 while :; do [ -c /dev/ttyGS0 ] && setsid sh -c 'exec sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done &
 while :; do setsid cttyhack sh -l; sleep 1; done &
 
+# Sound: the converter stays on after a game instead of clicking off after five seconds
+for f in $(find /sys/devices -name pmdown_time); do echo 2000000000 >$f; done
+
 # The card: mmcblk0, or vda in the emulator
 i=0
 while [ ! -b /dev/mmcblk0 ] && [ ! -b /dev/vda ] && [ $i -lt 50 ]; do usleep 100000; i=$((i + 1)); done
