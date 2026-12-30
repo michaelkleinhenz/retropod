@@ -30,6 +30,8 @@ uint16_t colour_mix(uint16_t a, uint16_t b, int t);	/* t: 0..256 of b */
 void gfx_background(const tex_t *a, int ax, int ay, const tex_t *b, int bx, int by, int t, const uint8_t *dark, uint16_t floor);
 void gfx_glow(int cx, int cy, int rx, int ry, uint16_t color, int strength);	/* 0..256 */
 void gfx_sprite(canvas_t *c, const tex_t *t, float cx, float cy, float scale, int alpha);
+/* A picture without gaps between its rows, stretched to any size */
+void gfx_picture(const uint16_t *px, int pw, int ph, float x, float y, float w, float h);
 void gfx_round(canvas_t *c, int x, int y, int w, int h, int r, uint16_t color, int alpha);
 void gfx_fade(uint16_t color, int alpha);
 void gfx_span(uint16_t *d, int n, uint16_t color, uint32_t t);	/* n pixels towards one colour, t 0..32 */

@@ -52,5 +52,8 @@ int main(int c, char **v)
 	double t = now(); for (int i = 0; i < n; i++) run(); t = (now() - t) / n;
 	if (status) { double k = now(); for (int i = 0; i < n; i++) { status(true, 10, true); run(); } k = (now() - k) / n; printf("%s: %.2f per frame, %.2f with frameskip\n", si.library_name, t, k); }
 	else printf("%s: %.2f per frame\n", si.library_name, t);
+	F(size_t, serialize_size, void); F(bool, serialize, void *, size_t);
+	double k = now(); size_t z = serialize_size(); double m = now(); void *b = malloc(z); memset(b, 0, z); double p = now(); bool ok = serialize(b, z);
+	printf("  state: %zu bytes, asking for the size %.2f, saving %.2f, %s\n", z, m - k, now() - p, ok ? "ok" : "failed");
 	return 0;
 }

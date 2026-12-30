@@ -32,7 +32,8 @@ Buttons
                 the favorites, L and R jump, Select picks a surprise,
                 Menu has the settings
   In details    Up and Down scroll, L and R turn the box, B goes back
-  In a game     Menu opens save states, scaling, volume and quit
+  In a game     Menu opens save states, scaling, volume and quit. You can also
+                just switch off: the next start offers to continue
 
   Inside games the letters are always the game's own:
   GBA           A and B are A and B; X and Y press them rapidly

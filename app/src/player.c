@@ -5,6 +5,7 @@
  * Starts the launcher again when the game ends.
  */
 #include <dlfcn.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -16,7 +17,9 @@
 #include <unistd.h>
 #include "audio.h"
 #include "libretro.h"
+#include "gfx.h"
 #include "menu.h"
+#include "resume.h"
 #include "ui.h"
 
 static struct {
@@ -54,6 +57,7 @@ static void leave(const char *error)
 #ifndef HOST
 	char path[600]; size_t len; void *log;
 #endif
+	resume_end();
 	if (error) {
 		fprintf(stderr, "%s\n", error);
 		FILE *f = fopen("/tmp/retropod.error", "w");
@@ -320,23 +324,26 @@ static void sram_open(void)
 }
 
 /* Called about once a second: writes once the game has finished changing its save */
-static void sram_check(bool now_please)
+static bool sram_check(bool now_please)	/* true: has been written */
 {
-	if (!sram_len) return;
+	if (!sram_len) return false;
 	void *mem = core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
 	bool changed = memcmp(sram_seen, mem, sram_len) != 0;
-	if (changed) { memcpy(sram_seen, mem, sram_len); sram_pending = true; if (!now_please) return; }
-	if (!sram_pending) return;
+	if (changed) { memcpy(sram_seen, mem, sram_len); sram_pending = true; if (!now_please) return false; }
+	if (!sram_pending) return false;
 	if (now_please) {
 		while (sram_busy) usleep(10000);
 		write_file(sram_path, sram_seen, sram_len);
 		sram_pending = false;
 	} else if (!sram_busy) {
-		pthread_t t;
 		memcpy(sram_writing, sram_seen, sram_len);
 		sram_busy = true; sram_pending = false;
-		if (pthread_create(&t, 0, sram_writer, 0)) { sram_busy = false; sram_pending = true; } else pthread_detach(t);
+		if (run_aside(sram_writer, 0)) return true;
+		sram_busy = false;	/* no thread: then right here, with a short pause of the picture */
+		write_file(sram_path, sram_seen, sram_len);
+		return true;
 	}
+	return false;
 }
 
 /* ---------------------------------------------------------------- save states */
@@ -375,6 +382,76 @@ static bool state_thumb(int slot, uint16_t *px)
 	bool ok = f && fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, "RPS1", 4);
 	if (f) fclose(f);
 	if (ok) memcpy(px, h.thumb, sizeof(h.thumb));
+	return ok;
+}
+
+/* ---------------------------------------------------------------- continue after the power switch */
+static double snapped;		/* when the last snapshot was taken */
+static bool played;		/* a button was used since then */
+static bool overdue;		/* the game has saved, but no snapshot shows it yet */
+static size_t state_size;
+
+static bool snapshot(void)
+{
+	void *state; snap_t *s = core_px && fw ? resume_next(&state) : 0;
+	if (!s) return false;
+	if (core.serialize_size() > state_size) return false;
+	memset(state, 0, state_size);
+	if (!core.serialize(state, state_size)) return false;
+	for (int y = 0; y < SNAP_H; y++) {
+		const uint16_t *p = (const uint16_t *)((const char *)core_px + (y * fh / SNAP_H) * core_pitch);
+		for (int x = 0; x < SNAP_W; x++) s->picture[y * SNAP_W + x] = p[x * fw / SNAP_W];
+	}
+	s->x = geo.dx; s->y = geo.dy; s->w = geo.dw; s->h = geo.dh;
+	resume_write();
+	snapped = now(); played = overdue = false;
+	return true;
+}
+
+/*
+ * Often enough, but not all the time: when the player lets go of the buttons, as one does before
+ * switching off, and now and then in between
+ */
+static void snapshot_check(void)
+{
+	static double touched;
+	double t = now(), since = t - snapped;
+	if (held) { touched = t; played = true; }
+	if (overdue || since > (played ? 15 : 60) || (played && since > 4 && t - touched > 1)) snapshot();
+}
+
+/* A game that goes on in the middle of the action holds its breath until the player is ready */
+static void wait_for_player(uint16_t accent)
+{
+	static const char s[] = "Press a button";
+	static uint16_t still[SCREEN_W * SCREEN_H];
+	int w = text_width(FONT_BOLD, 16, s) + 32;
+	double start = now();
+	in_menu = false;
+	core.run();
+	if (!core_px) return;
+	keep_frame();
+	render_frame(still, SCREEN_W);
+	do {
+		float t = (float)(now() - start), k = ease_out(t / 0.25f);
+		memcpy(screen.px, still, sizeof(still));
+		gfx_round(&screen, 160 - w / 2, 188 + (int)((1 - k) * 12), w, 28, 14, accent, (int)(256 * k * (0.86f + 0.14f * cosf(t * 5))));
+		text_alpha = (int)(256 * k);
+		text(&screen, FONT_BOLD, 16, 160 - w / 2 + 16, 207 + (int)((1 - k) * 12), RGB(12, 13, 18), s);
+		text_alpha = 256;
+		screen_show();
+		input_poll();
+	} while (!pressed || now() - start < 0.2);
+	clear_left = 3;
+	audio_pause();
+}
+
+static bool continue_snapshot(void)
+{
+	static snap_t s; void *state = 0;
+	bool ok = resume_read(games_dir, &s, &state) && !strcmp(s.rom, rom) && s.size == state_size && core.unserialize(state, s.size);
+	free(state);
+	fprintf(stderr, ok ? "continued\n" : "the snapshot does not fit, starting anew\n");
 	return ok;
 }
 
@@ -460,12 +537,18 @@ int main(int argc, char **argv)
 
 	const char *accent = getenv("RETROPOD_ACCENT");
 	menu_t menu = { argv[4], accent ? atoi(accent) : 0, render_frame, false, 0, state_save, state_load, state_thumb };
+	state_size = core.serialize_size();
+	for (int i = 0; i < noptions; i++)
+		if (!strcmp(options[i], "retropod_continue=1") && state_size && continue_snapshot()) wait_for_player(menu.accent ? menu.accent : RGB(255, 176, 46));
+	resume_start(games_dir, rom, state_size);
+	snapped = now();
 	double next = now(), second = next + 1, stats = next + 10; int frames = 0, low = 0;
 	for (;;) {
 		input_poll();
 		if (pressed & BTN(B_MENU)) {
 			audio_pause();
 			sram_check(true);
+			snapshot();
 			keep_frame();
 			in_menu = true;
 			bool quit = menu_run(&menu);
@@ -473,6 +556,7 @@ int main(int argc, char **argv)
 			if (quit) break;
 			held = 0; geo.sw = 0; next = now(); stats = next + 10; frames = low = 0;
 			settings_apply();
+			played = true;	/* the menu may have loaded a state */
 		}
 		int f = audio_fill();
 		if (buffer_status) buffer_status(f >= 0, f < 0 ? 0 : f, f >= 0 && f < 25);
@@ -486,7 +570,8 @@ int main(int argc, char **argv)
 			else if (next > t) usleep((next - t) * 1e6);
 #endif
 		}
-		if (t >= second) { second = t + 1; sram_check(false); }
+		if (t >= second) { second = t + 1; if (sram_check(false)) overdue = true; }
+		snapshot_check();
 		if (t >= stats) { fprintf(stderr, "%.1f frames per second, sound buffer %d %%, %d frames behind\n", frames / (t - stats + 10), f, low); stats = t + 10; frames = low = 0; }
 	}
 	sram_check(true);

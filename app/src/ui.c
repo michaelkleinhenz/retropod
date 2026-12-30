@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +33,18 @@ double now(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 #endif
+
+bool run_aside(void *(*work)(void *), void *arg)
+{
+	pthread_attr_t a; pthread_t t;
+	pthread_attr_init(&a);
+	pthread_attr_setstacksize(&a, 256 * 1024);
+	pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+	int e = pthread_create(&t, &a, work, arg);
+	pthread_attr_destroy(&a);
+	if (e) fprintf(stderr, "no thread: %s\n", strerror(e));
+	return !e;
+}
 
 /* ---------------------------------------------------------------- display */
 int display_stride;
@@ -151,7 +164,17 @@ static double repeat_at;
 static int repeats;
 #define DIRECTIONS (BTN(B_UP) | BTN(B_DOWN) | BTN(B_LEFT) | BTN(B_RIGHT) | BTN(B_L) | BTN(B_R))
 
-void input_open(void) { kbd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK | O_CLOEXEC); }
+/* The startup picture begins so early that the buttons may not be there yet: input_poll() tries again */
+void input_open(void)
+{
+	char path[32]; unsigned char keys[KEY_MAX / 8 + 1];
+	for (int i = 0; i < 4 && kbd < 0; i++) {
+		snprintf(path, sizeof(path), "/dev/input/event%d", i);
+		kbd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		memset(keys, 0, sizeof(keys));
+		if (kbd >= 0 && (ioctl(kbd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 || !(keys[KEY_SPACE / 8] >> (KEY_SPACE % 8) & 1))) { close(kbd); kbd = -1; }
+	}
+}
 
 static int button(int code)
 {
@@ -170,7 +193,9 @@ int input_face(void) { input_poll(); return face_down; }
 void input_poll(void)
 {
 	struct input_event ev;
+	static double tried;
 	pressed = 0; face_down = 0;
+	if (kbd < 0 && now() - tried > 0.2) { tried = now(); input_open(); }
 	while (kbd >= 0 && read(kbd, &ev, sizeof(ev)) == sizeof(ev)) {
 		int b = ev.type == EV_KEY && ev.value != 2 ? button(ev.code) : -1;
 		if (b < 0) continue;

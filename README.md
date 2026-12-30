@@ -16,6 +16,8 @@ one shelf with all your games, whatever console they came from.
 - The art of your games is the interface: the screenshot fills the screen, the boxes stand
   on a shelf and can be turned around. Left alone for 25 seconds, it shows off your
   games one by one; after four minutes it goes dark to save the battery
+- Just switch it off in the middle of a game. After the next start RetroPod offers to
+  continue where you left off
 - In every game, **Menu** opens save states, scaling, volume, brightness and quit
 
 ## Buttons
@@ -131,6 +133,13 @@ The result is `FOLDER/out/retropod.img`. To update a card, copy `zImage`,
 `model-s.dtb` and `cores` from the same place onto `SYSTEM`.
 
 `make -C app HOST=1 ...` builds launcher and player for the development machine.
+
+## Switching off
+
+The power switch cuts the power without telling the software. So the player takes a snapshot
+whenever you let go of the buttons for a second, when you open the menu, when the game saves,
+and every 15 seconds in between. Two files, `.retropod/resume.a` and `resume.b`, are
+overwritten in turn, so one of them is always complete. Quitting a game in its menu clears them.
 
 ## Troubleshooting
 

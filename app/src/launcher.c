@@ -16,6 +16,7 @@
 #include "favorites.h"
 #include "library.h"
 #include "menu.h"
+#include "resume.h"
 #include "splash.h"
 
 #ifdef HOST
@@ -53,8 +54,11 @@ static int target;		/* chosen game, not wrapped */
 static float pos, speed;	/* where the shelf is, and moves */
 static float details, showcase, intro, launch, note;	/* 0..1 */
 static bool details_open, showcase_on;
+static bool going_on;		/* the player is about to continue the game */
 static float dealt = 1; static int deal = 1;	/* the boxes sink away, are exchanged, and rise again */
 static double starred = -9; static bool star_on;	/* when the mark last changed */
+static snap_t *left_off; static int left_game = -1;	/* the game that ran when the power went */
+static float offer; static bool offering;	/* the question whether to continue it */
 static char toast[60]; static double toast_until;
 static float spin, turn;	/* of the box in the details: animation, and by hand */
 static float scroll; static int scroll_to, scroll_max;
@@ -265,7 +269,7 @@ static void draw_logo(void)
 		x = lerp(x, 10 + w * big / 2, ks); y = lerp(y, 176, ks); scale = lerp(scale, big, ks);
 		x = lerp(x, 160, kl); y = lerp(y, 120, kl); scale = lerp(scale, 1.12f, kl);
 		if (intro < 1) { scale *= 1.5f - 0.5f * in; alpha *= clampf((intro - 0.35f) * 4, 0, 1); }
-		alpha *= fresh * clampf(dealt * 1.5f - 0.5f, 0, 1); scale *= 0.92f + 0.08f * fresh;
+		alpha *= fresh * clampf(dealt * 1.5f - 0.5f, 0, 1) * (1 - offer); scale *= 0.92f + 0.08f * fresh;
 		if (fabsf(scale - 1) < 0.004f) scale = 1;
 		gfx_sprite(&screen, a->logo, x, y, scale, (int)(alpha * 256));
 	}
@@ -292,7 +296,7 @@ static void draw_words(uint16_t accent)
 {
 	int mid = (int)floorf(pos + 0.5f);
 	const game_t *g = &games[at(mid)];
-	float calm = 1 - fabsf(pos - mid) * 2.2f, base = clampf((intro - 0.6f) * 2.5f, 0, 1) * clampf(1 - launch * 4, 0, 1), kd = ease_both(details), ks = ease_both(showcase);
+	float calm = 1 - fabsf(pos - mid) * 2.2f, base = clampf((intro - 0.6f) * 2.5f, 0, 1) * clampf(1 - launch * 4, 0, 1) * (1 - offer), kd = ease_both(details), ks = ease_both(showcase);
 	char s[260];
 	bool fast = fabsf(speed) > 7 && count > 12;	/* on the way through a long shelf */
 	int alpha = (int)(256 * base * dealt * (1 - kd) * (fast ? 1 : clampf(calm, 0, 1)));
@@ -381,6 +385,32 @@ static void draw_message(void)
 	text_alpha = 256;
 }
 
+/* "Continue where you left off?" t 0..1: the picture grows until it is where the game shows it */
+static void draw_offer(float t)
+{
+	float k = ease_out(offer), g = ease_both(t);
+	if (offer <= 0 || !left_off) return;
+	const uint16_t accent = art_of(left_game)->accent;
+	const float bob = sinf((float)fmod(t_now * 1.4, 2 * PI)) * 1.5f;
+	float h = 112, w = left_off->h ? h * left_off->w / left_off->h : 160;
+	if (w > 190) { h *= 190 / w; w = 190; }
+	float x = lerp(160 - w / 2, left_off->x, g), y = lerp(56 + (1 - k) * 40 + bob * (1 - t), left_off->y, g);
+	w = lerp(w, left_off->w, g); h = lerp(h, left_off->h, g);
+	gfx_fade(0, (int)(lerp(196 * k, 256, g)));
+	int soft = (int)(256 * k * clampf(1 - t * 3, 0, 1));
+	gfx_glow(160, 112, 150, 105, accent, soft * 100 >> 8);
+	if (t < 1) gfx_round(&screen, (int)(x + 0.5f) - 3, (int)(y + 0.5f) - 3, (int)(w + 0.5f) + 6, (int)(h + 0.5f) + 6, 4, accent, soft);
+	gfx_picture(left_off->picture, SNAP_W, SNAP_H, x, y, w, h);
+	text_alpha = soft;
+	const char *s = "Continue where you left off?";
+	text(&screen, FONT_TITLE, 21, (SCREEN_W - text_width(FONT_TITLE, 21, s)) / 2, 34 - (int)((1 - k) * 16), C_TEXT, s);
+	int tw = text_width(FONT_BOLD, 15, games[left_game].title);
+	if (tw > 280) tw = 280;
+	text_wrap(&screen, FONT_BOLD, 15, (SCREEN_W - tw) / 2, 194, 16, 282, 1, 0, C_TEXT, games[left_game].title);
+	text_alpha = 256;
+	hint(hint(90, 222, "A", "Continue", accent, soft), 222, "B", "Not now", accent, soft);
+}
+
 /* ---------------------------------------------------------------- which games */
 static void say(const char *s) { snprintf(toast, sizeof(toast), "%s", s); toast_until = t_now + 1.6; }
 
@@ -395,7 +425,7 @@ static void fill_shelf(int want)
 	if (!room[0]) { room[0] = calloc(total, sizeof(int)); room[1] = calloc(total, sizeof(int)); }
 	used = !used;
 	int *s = room[used];
-	for (int i = 0; i < total; i++) if (all || games[i].favorite) { if (i <= want) best = n; s[n++] = i; }
+	for (int i = 0; i < total; i++) if (all || games[i].favorite || i == left_game) { if (i <= want) best = n; s[n++] = i; }
 	shelf = s; count = n; ring = n >= 7;
 	target = best; pos = target; speed = 0;
 	art_shelf(shelf, count, ring);
@@ -476,6 +506,8 @@ static void step(void)
 	draw_words(accent);
 	art_unlock();
 	if (details > 0) { make_pane(chosen()); draw_pane(accent); }
+	offer = approach(offer, offering, dt / 0.35f);
+	if (offer > 0 && !going_on) { art_lock(); draw_offer(0); art_unlock(); }
 	draw_message();
 }
 
@@ -493,12 +525,13 @@ static void go(int by)
 }
 
 /* ---------------------------------------------------------------- starting a game */
-static void play(void)
+static void play(bool go_on)
 {
-	const game_t *g = &games[chosen()];
+	const int which = go_on ? left_game : chosen();
+	const game_t *g = &games[which];
 	const system_t *s = system_find(g->type);
 	char core[600], accent[12];
-	char *args[32] = { "retropod-play", (char *)dir, core, g->rom, g->title };
+	char *args[40] = { "retropod-play", (char *)dir, core, g->rom, g->title };
 
 	if (!*g->rom || !exists(g->rom)) { snprintf(message, sizeof(message), "The game file is missing: %s", *g->rom ? g->rom + strlen(dir) + 1 : "no \"rom\" in games.yaml"); return; }
 	if (!s) { snprintf(message, sizeof(message), "No emulator is installed for games of type \"%s\".", g->type); return; }
@@ -506,21 +539,26 @@ static void play(void)
 	if (!exists(core)) snprintf(core, sizeof(core), "%s/%s", CORES, s->core);
 	if (!exists(core)) { snprintf(message, sizeof(message), "The emulator file %s is missing.", s->core); return; }
 	for (int i = 0; i < s->noptions; i++) args[5 + i] = s->options[i];
-	args[5 + s->noptions] = s->buttons;
+	int n = 5 + s->noptions;
+	if (s->buttons) args[n++] = s->buttons;
+	if (go_on) args[n++] = "retropod_continue=1";
 	FILE *f = fopen(LAST, "w");
 	if (f) { fputs(g->rom, f); fclose(f); }
 
 	if (moving > 0.5) fprintf(stderr, "shelf: %.1f frames per second while moving\n", moving_frames / moving);
 	/* Its last frame, the logo on black, stays on the screen until the game shows its first */
 	double start = now();
-	while (launch < 1) { launch = clampf((float)(now() - start) / 0.85f + 0.02f, 0, 1); step(); screen_show(); }
+	/* or, to continue one, its picture just where the game will show it */
+	going_on = go_on;
+	if (go_on) for (float t = 0; t < 1;) { t = clampf((float)(now() - start) / 0.5f + 0.02f, 0, 1); step(); art_lock(); draw_offer(t); art_unlock(); screen_show(); }
+	else while (launch < 1) { launch = clampf((float)(now() - start) / 0.85f + 0.02f, 0, 1); step(); screen_show(); }
 	favorites_wait();
 	art_lock();
-	snprintf(accent, sizeof(accent), "%u", art_of(chosen())->accent);
+	snprintf(accent, sizeof(accent), "%u", art_of(which)->accent);
 	setenv("RETROPOD_ACCENT", accent, 1);
 	execv(PLAYER, args);
 	art_unlock();
-	launch = 0; intro = 0;
+	launch = 0; intro = 0; going_on = offering = false;
 	snprintf(message, sizeof(message), "The emulator could not be started.");
 }
 
@@ -589,7 +627,7 @@ static char *line_of(const char *path)
 	return s;
 }
 
-static bool load_library(char *error, size_t n)
+static bool load_library(char *error, size_t n, bool boot)
 {
 	char file[600], *last;
 	settings_load(dir);
@@ -603,6 +641,10 @@ static bool load_library(char *error, size_t n)
 	last = read_file(LAST, 0);
 	for (int i = 0; last && i < count; i++) if (!strcmp(last, games[i].rom)) want = i;
 	free(last);
+	if (boot) {
+		static snap_t s;
+		if (resume_read(dir, &s, 0)) for (int i = 0; i < count; i++) if (!strcmp(s.rom, games[i].rom)) { want = left_game = i; left_off = &s; break; }
+	}
 	favorites_load(dir, games, count);
 	snprintf(file, sizeof(file), "%s/.retropod/art", dir);
 	mkdir(file, 0755);
@@ -628,25 +670,26 @@ int main(int argc, char **argv)
 		float t = (float)(now() - start);
 		if (t - asked > 0.2) {
 			asked = t; free(status); status = line_of(STATUS);
-			if (!ready && !access(READY, F_OK)) { ready = true; loaded = load_library(error, sizeof(error)); }
+			if (!ready && !access(READY, F_OK)) { ready = true; loaded = load_library(error, sizeof(error), boot); }
 		}
 		splash_frame(t, 0, status);
 		screen_show();
 		input_poll();
 		if (ready && t > (pressed ? 0 : SPLASH_TIME)) break;
 	}
-	if (!loaded) loaded = load_library(error, sizeof(error));
+	if (!loaded) loaded = load_library(error, sizeof(error), boot);
 	if (!settings.face_known) { learn_buttons(); boot = false; }
 	while (!loaded) {
 		bool other = status && *status;	/* startup has found something wrong itself */
 		explain(other ? "Problem with the card" : count ? "Check the game list" : "No games yet",
 			other ? status : count ? error : "Add your games to games.yaml on the card. README.txt next to it shows how.");
-		loaded = load_library(error, sizeof(error));
+		loaded = load_library(error, sizeof(error), boot);
 	}
 	text_of_error = read_file(ERROR, 0);
 	if (text_of_error) { snprintf(message, sizeof(message), "%s", text_of_error); unlink(ERROR); }
 	free(text_of_error); free(status);
 
+	bool asked_already = false;
 	double boot_end = now();
 	seen = since_step = boot_end;
 	for (;;) {
@@ -655,6 +698,7 @@ int main(int argc, char **argv)
 			float out = (float)(now() - boot_end) / 0.55f;
 			if (out < 1) splash_frame((float)(now() - start), clampf(out, 0.001f, 1), 0); else boot = false;
 		}
+		if (left_off && !boot && !asked_already && intro >= 1 && !*message) offering = asked_already = true;
 		screen_show();
 		bool up_before = held & BTN(B_UP);	/* one change per press, however long it is held */
 		input_poll();
@@ -667,7 +711,7 @@ int main(int argc, char **argv)
 				while (input_idle(60000)) ;
 				display_brightness(settings.brightness); governor("performance");
 			} else {
-				if (idle > SHOWCASE_AFTER && !*message) {
+				if (idle > SHOWCASE_AFTER && !*message && !offering) {
 					if (!showcase_on) { showcase_on = true; details_open = false; since_step = t_now; }
 					else if (t_now - since_step > SHOWCASE_EACH && count > 1) { since_step = t_now; if (!ring && target == count - 1) { target = 0; bg_from = 1; } else go(1); }
 				}
@@ -677,6 +721,11 @@ int main(int argc, char **argv)
 		seen = t_now;
 		if (showcase_on || asleep) { showcase_on = asleep = false; continue; }	/* the first button only wakes it up */
 		if (*message) { *message = 0; continue; }
+		if (offering) {
+			if (pressed & (BTN(B_A) | BTN(B_START))) play(true);
+			offering = false;
+			continue;
+		}
 		if (deal != 1 || dealt < 0.5f) continue;	/* the shelf is being filled */
 		if (pressed & BTN(B_RIGHT)) go(1);
 		if (pressed & BTN(B_LEFT)) go(-1);
@@ -703,7 +752,7 @@ int main(int argc, char **argv)
 				if (ring) go(by < 9 && count > 18 ? by + 9 : by); else go(wrap(target + by) - target);
 			}
 		}
-		if (pressed & (BTN(B_A) | BTN(B_START))) play();
+		if (pressed & (BTN(B_A) | BTN(B_START))) play(false);
 		if (pressed & BTN(B_MENU)) {
 			art_lock(); uint16_t accent = art_of(chosen())->accent; art_unlock();
 			menu_t m = { .title = "Settings", .accent = accent, .filter = true, .buttons = learn_buttons };

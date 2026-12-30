@@ -440,8 +440,7 @@ void art_open(const game_t *g, int n, const char *cache_dir)
 #ifdef HOST
 	sweep();
 #else
-	pthread_t t;
-	if (!pthread_create(&t, 0, loader, 0)) pthread_detach(t);
+	run_aside(loader, 0);
 #endif
 }
 

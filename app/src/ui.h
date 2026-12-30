@@ -28,6 +28,8 @@ int input_face(void);
 bool input_idle(int ms);	/* sleeps until a button event or timeout; true on timeout */
 
 double now(void);
+/* A thread with a small stack: the usual 8 MB would exceed the limit that the player sets itself */
+bool run_aside(void *(*work)(void *), void *arg);
 
 /* ---- drawing into a canvas ---- */
 typedef struct { uint16_t *px; int stride, w, h; } canvas_t;

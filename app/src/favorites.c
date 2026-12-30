@@ -65,8 +65,7 @@ static void write_soon(void)
 #ifdef HOST
 	writer(0);
 #else
-	pthread_t t;
-	if (pthread_create(&t, 0, writer, 0)) writer(0); else pthread_detach(t);
+	if (!run_aside(writer, 0)) writer(0);
 #endif
 }
 

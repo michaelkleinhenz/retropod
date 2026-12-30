@@ -180,6 +180,25 @@ void gfx_sprite(canvas_t *c, const tex_t *t, float cx, float cy, float scale, in
 	}
 }
 
+void gfx_picture(const uint16_t *px, int pw, int ph, float fx, float fy, float fw, float fh)
+{
+	int x0 = (int)floorf(fx + 0.5f), y0 = (int)floorf(fy + 0.5f), w = (int)(fw + 0.5f), h = (int)(fh + 0.5f);
+	if (w < 1 || h < 1) return;
+	int sx = (pw << 16) / w, sy = (ph << 16) / h;
+	for (int j = y0 < 0 ? -y0 : 0; j < h && y0 + j < SCREEN_H; j++) {
+		int v = j * sy + sy / 2 - 32768; if (v < 0) v = 0;
+		int iy = v >> 16; uint32_t ty = v >> 11 & 31;
+		const uint16_t *p = px + iy * pw, *q = iy + 1 < ph ? p + pw : p;
+		uint16_t *d = pixels + (y0 + j) * SCREEN_W + x0;
+		for (int i = x0 < 0 ? -x0 : 0; i < w && x0 + i < SCREEN_W; i++) {
+			int u = i * sx + sx / 2 - 32768; if (u < 0) u = 0;
+			int ix = u >> 16, more = ix + 1 < pw; uint32_t tx = u >> 11 & 31;
+			uint32_t m = MIX(SPREAD(p[ix]), SPREAD(p[ix + more]), tx), n = MIX(SPREAD(q[ix]), SPREAD(q[ix + more]), tx);
+			m = MIX(m, n, ty); d[i] = JOIN(m);
+		}
+	}
+}
+
 void gfx_round(canvas_t *c, int x, int y, int w, int h, int r, uint16_t color, int alpha)
 {
 	if (r * 2 > h) r = h / 2;
