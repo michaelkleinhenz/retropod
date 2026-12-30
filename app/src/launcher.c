@@ -24,7 +24,7 @@
 #define SYSTEMS "systems.yaml"
 #define PLAYER "./retropod-play"
 #else
-#define CORES "/lib/retropod"
+#define CORES "/system/cores"
 #define SYSTEMS "/etc/retropod/systems.yaml"
 #define PLAYER "/bin/retropod-play"
 #endif

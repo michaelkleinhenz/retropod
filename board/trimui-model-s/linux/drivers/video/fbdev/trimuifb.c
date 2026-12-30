@@ -130,7 +130,7 @@ static int refresh_set(const char *val, const struct kernel_param *kp)
 
 	if (ret)
 		return ret;
-	if (mhz && (mhz < 50000 || mhz > 70000))
+	if (mhz && (mhz < 49000 || mhz > 70000))
 		return -EINVAL;
 	refresh = mhz;
 	if (the_display)
@@ -143,7 +143,7 @@ static const struct kernel_param_ops refresh_ops = {
 	.get = param_get_int,
 };
 module_param_cb(refresh, &refresh_ops, &refresh, 0644);
-MODULE_PARM_DESC(refresh, "refresh rate in mHz, 50000 to 70000, 0: stock (62702)");
+MODULE_PARM_DESC(refresh, "refresh rate in mHz, 49000 to 70000, 0: stock (62702)");
 
 /* Panel commands: command, number of data bytes, data. 0xff 0xff ends the list. */
 #define END		0xff, 0xff

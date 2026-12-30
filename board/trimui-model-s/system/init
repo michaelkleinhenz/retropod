@@ -43,16 +43,17 @@ fi
 
 GAMES=/games
 OPT=utf8,flush,noatime,iocharset=iso8859-1
-if [ -b $CARD ] && [ ! -b ${P}2 ]; then
+mount_games() { mount -t vfat -o $OPT ${P}2 $GAMES 2>>$LOG; }
+# Must run before anything is mounted: it may change the partition table
+gamespart $CARD >>$LOG 2>&1
+if [ $? = 2 ]; then
 	say "First start: preparing the card for your games ..."
-	if addgames $CARD 2>>$LOG && sleep 1 && mkfs.vfat -n GAMES ${P}2 >>$LOG 2>&1 && mount -t vfat -o $OPT ${P}2 $GAMES; then
-		cp -r /share/starter/* $GAMES/
-		sync
-		say "Done."
-	else say "The games partition could not be created."; fi
-elif [ -b ${P}2 ]; then
-	mount -t vfat -o $OPT ${P}2 $GAMES || say "The games partition cannot be read."
+	sleep 1
+	mkfs.vfat -n GAMES ${P}2 >>$LOG 2>&1 && mount_games && cp -r /share/starter/* $GAMES/ && sync
 fi
+# The system partition holds kernel and emulators
+mount -t vfat -o ro ${P}1 /system 2>>$LOG
+mountpoint -q $GAMES || mount_games || say "The GAMES partition cannot be read."
 
 uname -r >>$LOG
 dmesg | grep -iE "error|fail|warn" >>$LOG

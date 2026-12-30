@@ -4,7 +4,7 @@
 # BUILD_DIR must hold the unpacked sources listed below.
 set -euo pipefail
 LINUX=linux-6.18.71 UBOOT=u-boot-2026.07 BUSYBOX=busybox-1_36_1 TINYALSA=tinyalsa-2.0.0
-STB=stb LIBYAML=libyaml GPSP=gpsp
+STB=stb LIBYAML=libyaml GPSP=gpsp PICODRIVE=picodrive PCE=beetle-pce-fast-libretro
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 BOARD=$TOP/board/trimui-model-s
 W=$(cd "${1:?build directory missing}" && pwd)
@@ -13,7 +13,7 @@ export CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabi-}
 J=-j$(nproc)
 CF="-Os -marm -march=armv5te -mfloat-abi=soft -Wall"
 rm -rf "${ROOT:?}"
-mkdir -p "$OUT" "$ROOT"/{bin,sbin,dev,proc,sys,tmp,mnt,games,etc/retropod,lib/retropod,share/starter}
+mkdir -p "$OUT/cores" "$ROOT"/{bin,sbin,dev,proc,sys,tmp,mnt,games,system,etc/retropod,lib,share/starter}
 
 # U-Boot
 cd "$W/$UBOOT"
@@ -43,18 +43,24 @@ TAS="$TA/src/limits.c $TA/src/mixer.c $TA/src/mixer_hw.c $TA/src/pcm.c $TA/src/p
 ${CROSS_COMPILE}gcc $CF -w -I"$TA/include" "$BOARD/system/tone.c" $TAS -o "$ROOT/bin/tone"
 ${CROSS_COMPILE}gcc $CF -w -I"$TA/include" "$TA/utils/tinymix.c" $TAS -o "$ROOT/bin/tinymix"
 ${CROSS_COMPILE}strip "$ROOT"/bin/{regdump,fbtest,tone,tinymix}
-${CROSS_COMPILE}gcc $CF "$BOARD/system/addgames.c" -o "$ROOT/bin/addgames"
-${CROSS_COMPILE}strip "$ROOT/bin/addgames"
+${CROSS_COMPILE}gcc $CF "$BOARD/system/gamespart.c" -o "$ROOT/bin/gamespart"
+${CROSS_COMPILE}strip "$ROOT/bin/gamespart"
 install -m 755 "$BOARD/system/soundtest" "$ROOT/bin/soundtest"
 install -m 755 "$BOARD/system/init" "$ROOT/init"
 install -m 755 "$BOARD/system/savelog" "$ROOT/bin/savelog"
 echo 'export PATH=/bin:/sbin; echo "RetroPod service shell. savelog writes a report to the card."' >"$ROOT/etc/profile"
 
-# GBA emulator core
+# Emulator cores. They stay on the card and are loaded from there.
 make -s -C "$W/$GPSP" platform=miyoo CC=${CROSS_COMPILE}gcc AR=${CROSS_COMPILE}ar $J \
 	SHARED="-shared -Wl,--version-script=link.T -Wl,--no-undefined" 2>/dev/null
-install -m 755 "$W/$GPSP/gpsp_libretro.so" "$ROOT/lib/retropod/"
-${CROSS_COMPILE}strip --strip-unneeded "$ROOT/lib/retropod/gpsp_libretro.so"
+[ -f "$W/$PICODRIVE/cpu/cyclone/Cyclone.s" ] || # 68000 core in ARM assembler, written by a generator that runs here
+	make -s -C "$W/$PICODRIVE/cpu/cyclone" CC=gcc CXX=g++ CONFIG_FILE=../cyclone_config.h HAVE_ARMv6=0 >/dev/null 2>&1
+make -s -C "$W/$PICODRIVE" -f Makefile.libretro platform=miyoo CC=${CROSS_COMPILE}gcc AR=${CROSS_COMPILE}ar $J \
+	SHARED="-shared -Wl,--no-undefined" LIBM=-lm >/dev/null 2>&1
+make -s -C "$W/$PCE" platform=miyoo CC=${CROSS_COMPILE}gcc CXX=${CROSS_COMPILE}gcc AR=${CROSS_COMPILE}ar $J \
+	SHARED="-shared -Wl,--no-undefined -Wl,--version-script=link.T -Wl,--no-as-needed -lm" >/dev/null 2>&1
+cp "$W/$GPSP/gpsp_libretro.so" "$W/$PICODRIVE/picodrive_libretro.so" "$W/$PCE/mednafen_pce_fast_libretro.so" "$OUT/cores/"
+${CROSS_COMPILE}strip --strip-unneeded "$OUT"/cores/*.so
 
 # Launcher and player, with the C library they and the cores share
 make -s -C "$TOP/app" O="$W/app" STB="$W/$STB" LIBYAML="$W/$LIBYAML" TINYALSA="$TA"
@@ -94,13 +100,17 @@ make -s $J zImage allwinner/suniv-f1c200s-trimui-model-s.dtb
 cp arch/arm/boot/zImage "$OUT/zImage"
 cp arch/arm/boot/dts/allwinner/suniv-f1c200s-trimui-model-s.dtb "$OUT/model-s.dtb"
 
-# SD image: U-Boot at 8 KiB, one 60 MiB FAT32 partition at 1 MiB
+# SD image: U-Boot at 8 KiB, a 60 MiB system partition at 1 MiB, then GAMES,
+# which grows to the size of the card on first start
 cd "$OUT"
-rm -f fat.img retropod.img
-truncate -s 60M fat.img && mkfs.vfat -F 32 -s 1 -n RETROPOD fat.img >/dev/null
-mcopy -i fat.img zImage model-s.dtb ::
-truncate -s 61M retropod.img
-printf 'label: dos\nstart=2048, type=c, bootable\n' | sfdisk -q retropod.img
+rm -f fat.img games.img retropod.img
+truncate -s 60M fat.img && mkfs.vfat -F 32 -s 1 -n SYSTEM -h 2048 fat.img >/dev/null
+mcopy -s -i fat.img zImage model-s.dtb cores "$BOARD/system/READ ME.txt" ::
+START=$(((1 + 60) * 2048))
+SIZE=$("$TOP/scripts/mkgames.py" "$ROOT/share/starter" games.img $START)
+truncate -s $(((START + SIZE) * 512)) retropod.img
+printf 'label: dos\nstart=2048, size=122880, type=c, bootable\nstart=%d, size=%d, type=c\n' $START $SIZE | sfdisk -q retropod.img
 dd if=u-boot-sunxi-with-spl.bin of=retropod.img bs=1024 seek=8 conv=notrunc status=none
 dd if=fat.img of=retropod.img bs=1M seek=1 conv=notrunc status=none
-rm -f fat.img; ls -l
+dd if=games.img of=retropod.img bs=1M seek=61 conv=notrunc,sparse status=none
+rm -f fat.img games.img; ls -l . cores

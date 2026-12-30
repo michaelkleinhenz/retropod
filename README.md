@@ -6,13 +6,25 @@ one list of your games with logo, screenshot and box, whatever console they came
 - Own system: mainline U-Boot and Linux 6.18, no stock binaries
 - Runs entirely from the SD card. The internal flash driver is left out, so stock
   stays untouched: remove the card to get it back
-- GBA through [gpSP](https://github.com/libretro/gpsp); more emulators can be added
+- GBA through [gpSP](https://github.com/libretro/gpsp), Genesis / Mega Drive through
+  [PicoDrive](https://github.com/libretro/picodrive), TurboGrafx-16 / PC Engine through
+  [Beetle PCE Fast](https://github.com/libretro/beetle-pce-fast-libretro); more can be added
 - In every game, **Menu** opens save states, scaling, volume, brightness and quit
+
+## The card
+
+| Drive | Content |
+|---|---|
+| `SYSTEM` | Kernel and emulators. Only changes with an update |
+| `GAMES` | Yours: `games.yaml`, `roms`, `art`, `saves` |
+
+Both are FAT32 and open on any computer. `GAMES` is there right after flashing, with
+about 250 MB, and grows to the whole card (up to 32 GB) when the device first starts.
 
 ## Games
 
-The card has a small boot partition and a partition `GAMES`, created on first start.
-Games are described in `games.yaml` there; see `demo/card/README.txt`.
+Games are described in `games.yaml`; see `demo/card/README.txt`. `type` is `GBA`,
+`GENESIS` or `TG16`.
 
 ```yaml
 games:
@@ -27,6 +39,19 @@ games:
     rom: roms/starfall.gba
 ```
 
+### From ScreenScraper
+
+`tools/addgame.py` looks a game file up on [ScreenScraper](https://www.screenscraper.fr)
+and adds the game, its pictures, texts and the YAML entry to the card:
+
+    tools/addgame.py --setup                      # once
+    tools/addgame.py "Some Game (Europe).gba" another.md
+
+It needs Python 3.8 and two logins: a developer login for the script, which you
+request in the ScreenScraper forum, and your own free account. They are stored on your
+computer only. ScreenScraper's content is licensed CC BY-NC-SA: fine for your own card,
+not for sharing cards or images that contain it.
+
 ## Adding an emulator
 
 Emulators are [libretro](https://www.libretro.com) cores. `type` in `games.yaml`
@@ -38,9 +63,9 @@ selects one through `systems.yaml`. No firmware change is needed:
 
 ```yaml
 systems:
-  - type: GENESIS
-    aliases: [Mega Drive]
-    core: picodrive_libretro.so
+  - type: NES
+    aliases: [Famicom]
+    core: some_libretro.so
     options: {}
 ```
 
@@ -56,19 +81,21 @@ Built-in ones are in `app/systems.yaml`. Menu, save states and scaling come with
 | `docs/hardware.md` | Everything known about the hardware |
 | `probe/` | Tool that reads the hardware setup from a stock device |
 | `scripts/build.sh` | Builds the SD image |
+| `tests/` | Script tests, small test games and a speed test for the cores |
+| `tools/addgame.py` | Adds games with data from ScreenScraper |
 
 ## Building
 
-On Ubuntu 24.04 with `gcc-arm-linux-gnueabi libc6-dev-armel-cross gcc-arm-none-eabi
+On Ubuntu 24.04 with `g++ gcc-arm-linux-gnueabi libc6-dev-armel-cross gcc-arm-none-eabi
 flex bison bc swig libssl-dev libgnutls28-dev python3-dev python3-setuptools
 device-tree-compiler mtools dosfstools fdisk`. Unpack into one folder: `linux-6.18.71`,
-`u-boot-2026.07`, `busybox-1_36_1`, `tinyalsa-2.0.0`, and clones of `stb`, `libyaml`
-and `gpsp`. Then:
+`u-boot-2026.07`, `busybox-1_36_1`, `tinyalsa-2.0.0`, and clones of `stb`, `libyaml`,
+`gpsp`, `picodrive` (with submodules) and `beetle-pce-fast-libretro`. Then:
 
     scripts/build.sh FOLDER
 
-The result is `FOLDER/out/retropod.img`. To update a card, copy `zImage` and
-`model-s.dtb` from the same place onto its boot partition.
+The result is `FOLDER/out/retropod.img`. To update a card, copy `zImage`,
+`model-s.dtb` and `cores` from the same place onto `SYSTEM`.
 
 `make -C app HOST=1 ...` builds launcher and player for the development machine.
 
@@ -80,7 +107,10 @@ The result is `FOLDER/out/retropod.img`. To update a card, copy `zImage` and
 
 ## Licences
 
-RetroPod is GPL-2.0-or-later. It uses gpSP and BusyBox (GPL-2.0), Linux and U-Boot
+RetroPod is GPL-2.0-or-later. It uses gpSP, Beetle PCE Fast and BusyBox (GPL-2.0), Linux and U-Boot
 (GPL-2.0), tinyalsa (BSD), libyaml (MIT), stb (public domain), glibc (LGPL-2.1) and
 the font Barlow Semi Condensed (OFL, see `app/fonts/OFL.txt`). The USB FIFO patch comes
 from [f1c200s-framework](https://github.com/wdalmut/f1c200s-framework) (GPL-2.0-or-later).
+
+**PicoDrive is not GPL.** Its licence forbids selling it or using it in a commercial
+product. That applies to every card image that contains it.

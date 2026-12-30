@@ -7,3 +7,6 @@ kallsyms
 TrimuiUpdate_*.zip
 probe/regdump
 demo/starfall/*.gba
+tests/games/*.md
+tests/games/*.pce
+__pycache__/

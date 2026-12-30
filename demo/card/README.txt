@@ -14,8 +14,11 @@ Add a game
                                        transparent background
     box: art/mygame-box.jpg            front of the box
     screenshot: art/mygame-screen.png
-    type: GBA
+    type: GBA                          GBA, GENESIS or TG16
     rom: roms/mygame.gba
+
+  Or let the script "addgame.py" from the project do it: it looks the game up
+  on ScreenScraper and adds pictures, text and the entry.
 
   Put a text in quotes if it contains a colon:  title: "Game: The Sequel"
   Games have to be unpacked, not in a zip file.
@@ -23,8 +26,11 @@ Add a game
 Buttons
   In the list   A play, X details, L and R jump, Menu settings
   In a game     Menu opens save states, scaling, volume and quit
+  Genesis       Y, B, A are A, B, C
+  TG16          A and B are I and II, Start is Run
 
 Folders
-  saves         saved games (.sav) and save states (.state1 to .state5)
+  saves         saved games (.sav) and save states (.state1 to .state5),
+                named after the game file: mygame.gba.sav
   cores         optional: more emulators, see systems.yaml in the project
   .retropod     settings, picture cache and log.txt for troubleshooting

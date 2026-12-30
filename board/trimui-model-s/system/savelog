@@ -1,6 +1,7 @@
 #!/bin/sh
 # Writes a hardware report to the boot partition of the card
 . /tmp/card
+umount /system 2>/dev/null
 mount -t vfat ${P}1 /mnt || exit 1
 {
 	uname -a; cat /proc/cmdline /proc/meminfo
@@ -13,4 +14,5 @@ mount -t vfat ${P}1 /mnt || exit 1
 } >/mnt/report.txt 2>&1
 regdump >/mnt/report-registers.txt 2>&1
 umount /mnt
+mount -t vfat -o ro ${P}1 /system
 echo "report saved"

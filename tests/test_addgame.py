@@ -1,0 +1,188 @@
+"""python3 tests/test_addgame.py: runs tools/addgame.py against a pretend ScreenScraper. Needs PyYAML."""
+import http.server
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.parse
+import zipfile
+import zlib
+
+import yaml
+
+TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'addgame.py')
+SECRET = {'SCREENSCRAPER_DEVID': 'dev', 'SCREENSCRAPER_DEVPASSWORD': 'p&ss wörd/1', 'SCREENSCRAPER_SSID': 'me', 'SCREENSCRAPER_SSPASSWORD': 'my+secret?'}
+GBA = b'\x00' * 1000 + b'gba game'
+PCE = b'H' * 512 + b'p' * 8192
+
+
+def content(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def png(w, h):
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress((b'\0' + b'\x80' * (3 * w)) * h)) + chunk(b'IEND', b'')
+
+
+class Server(http.server.BaseHTTPRequestHandler):
+    seen = []
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, code, data, kind='application/json'):
+        self.send_response(code)
+        self.send_header('Content-Type', kind)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        page, _, query = self.path.partition('?')
+        q = dict(urllib.parse.parse_qsl(query))
+        Server.seen.append((page, q))
+        base = f'http://127.0.0.1:{self.server.server_port}'
+        if page == '/media.php':
+            if q.get('m') == 'gone':
+                return self.reply(404, b'NOMEDIA')
+            return self.reply(200, b'\xff\xd8\xff' + b'j' * 50 if q['m'] == 'box' else png(30, 20), 'image/x')
+        if q.get('devpassword') != SECRET['SCREENSCRAPER_DEVPASSWORD'] or q.get('sspassword') != SECRET['SCREENSCRAPER_SSPASSWORD']:
+            return self.reply(403, ('Erreur de login ' + q.get('devpassword', '')).encode())
+        game = {
+            'id': '7',
+            'noms': [{'region': 'us', 'text': 'Star: Quest'}, {'region': 'eu', 'text': 'Star Quest &amp; "Friends"'}, {'region': 'jp', 'text': 'スター'}],
+            'editeur': {'id': '3', 'text': 'Größe GmbH'},
+            'dates': [{'region': 'us', 'text': '2001-05-02'}, {'region': 'eu', 'text': '2002'}],
+            'synopsis': [{'langue': 'fr', 'text': 'Bonjour'}, {'langue': 'en', 'text': 'Line one: "quoted" # not a comment\r\n\r\n- dash &eacute;\\'}, {'langue': 'de', 'text': 'Fünf'}],
+            'medias': [{'type': 'ss', 'url': base + '/media.php?m=ss', 'format': 'png'},
+                       {'type': 'wheel', 'region': 'us', 'url': base + '/media.php?m=us'}, {'type': 'wheel', 'region': 'eu', 'url': base + '/media.php?m=eu'},
+                       {'type': 'box-2D', 'region': 'eu', 'url': base + '/media.php?m=box'}],
+        }
+        if page == '/jeuInfos.php':
+            if q.get('romnom', '').startswith('Quota'):
+                return self.reply(430, 'Votre quota est dépassé'.encode())
+            if q.get('romnom', '').startswith('Junk'):
+                return self.reply(200, json.dumps({'response': {'jeu': {'noms': [{'text': 'ZZZ(notgame):x'}]}}}).encode())
+            if q.get('crc') == f'{zlib.crc32(GBA):08X}' and q['systemeid'] == '12' or q.get('gameid') == '7' or q.get('crc') == f'{zlib.crc32(PCE[512:]):08X}':
+                text = json.dumps({'response': {'jeu': game}})
+                return self.reply(200, (text[:-3] + '},\n}}').encode() if text.endswith('}}}') else text.encode())
+            return self.reply(404, 'Erreur : Rom/Iso/Dossier non trouvée !'.encode())
+        if page == '/jeuRecherche.php':
+            short = {k: game[k] for k in ('id', 'noms')}
+            return self.reply(200, json.dumps({'response': {'jeux': [{'id': '9', 'noms': [{'text': 'Other'}]}, short] if 'uest' in q['recherche'] else [{}]}}).encode())
+        self.reply(500, b'?')
+
+
+class AddGame(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.card, self.src = os.path.join(self.tmp.name, 'GAMES'), os.path.join(self.tmp.name, 'src')
+        os.mkdir(self.card)
+        os.mkdir(self.src)
+        self.list = os.path.join(self.card, 'games.yaml')
+        with open(self.list, 'w', encoding='utf-8') as f:
+            f.write('# My games\ngames:\n  - title: Old   # keep\n    type: GBA\n    rom: roms/old.gba\n\n  # last comment\n')
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Server)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        Server.seen = []
+
+    def file(self, name, data):
+        path = os.path.join(self.src, name)
+        with open(path, 'wb') as f:
+            f.write(data)
+        return path
+
+    def run_tool(self, *args, **env):
+        e = dict(os.environ, SCREENSCRAPER_URL=f'http://127.0.0.1:{self.server.server_port}', XDG_CONFIG_HOME=self.tmp.name, **{**SECRET, **env})
+        r = subprocess.run([sys.executable, TOOL, '--card', self.card, *args], capture_output=True, text=True, env=e, timeout=60)
+        for secret in (SECRET['SCREENSCRAPER_DEVPASSWORD'], SECRET['SCREENSCRAPER_SSPASSWORD'], urllib.parse.quote(SECRET['SCREENSCRAPER_DEVPASSWORD'], safe='')):
+            self.assertNotIn(secret, r.stdout + r.stderr)
+            for folder, _, files in os.walk(self.card):
+                for f in files:
+                    self.assertNotIn(secret.encode(), content(os.path.join(folder, f)))
+        return r
+
+    def games(self):
+        with open(self.list, encoding='utf-8') as f:
+            return yaml.safe_load(f)['games']
+
+    def test_found_by_content(self):
+        r = self.run_tool(self.file('Star Quest (Europe).gba', GBA))
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        old, new = self.games()
+        self.assertEqual(old['title'], 'Old')
+        self.assertEqual(new['title'], 'Star Quest & "Friends"')
+        self.assertEqual((new['publisher'], new['year'], new['type'], new['rom']), ('Größe GmbH', 2002, 'GBA', 'roms/Star Quest (Europe).gba'))
+        self.assertEqual(new['description'], 'Line one: "quoted" # not a comment\n\n- dash é\\')
+        for field in ('logo', 'box', 'screenshot'):
+            self.assertTrue(os.path.getsize(os.path.join(self.card, new[field])))
+        self.assertTrue(new['box'].endswith('.jpg') and new['logo'].endswith('.png'))
+        self.assertIn(('/media.php', {'m': 'eu', 'maxwidth': '480'}), Server.seen)
+        text = content(self.list).decode()
+        self.assertTrue('# My games' in text and '# keep' in text and '# last comment' in text)
+        self.assertEqual(content(os.path.join(self.card, new['rom'])), GBA)
+
+    def test_twice_and_force(self):
+        f = self.file('Star Quest (USA).gba', GBA)
+        self.run_tool(f)
+        self.assertEqual(self.games()[1]['title'], 'Star: Quest')
+        self.assertIn('already in the list', self.run_tool(f).stdout)
+        self.assertEqual(self.run_tool('--force', '--language', 'de', f).returncode, 0)
+        self.assertEqual([g['title'] for g in self.games()], ['Old', 'Star: Quest'])
+        self.assertEqual(self.games()[1]['description'], 'Fünf')
+
+    def test_found_by_name_zip_and_header(self):
+        z = os.path.join(self.src, 'x.zip')
+        with zipfile.ZipFile(z, 'w') as a:
+            a.writestr('Star Quest (Japan) [b1].md', b'unknown content')
+            a.writestr('readme.txt', 'x')
+        r = self.run_tool(z, self.file('whatever.pce', PCE))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('found by its name', r.stdout)
+        self.assertEqual([(g['type'], g['rom']) for g in self.games()[1:]], [('GENESIS', 'roms/Star Quest (Japan) [b1].md'), ('TG16', 'roms/whatever.pce')])
+        self.assertEqual(self.games()[1]['title'], 'Star Quest & "Friends"')   # not the Japanese name
+
+    def test_unknown(self):
+        f = self.file('Nothing.gba', b'zzz')
+        r = self.run_tool(f, self.file('Junk.gba', b'abc'), self.file('data.bin', b'abc'), self.file('text.txt', b''))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('0 added, 4 not added', r.stdout)
+        self.assertEqual(len(self.games()), 1)
+        self.assertEqual(self.run_tool('--anyway', f).returncode, 0)
+        self.assertEqual(self.games()[1], {'title': 'Nothing', 'type': 'GBA', 'rom': 'roms/Nothing.gba'})
+
+    def test_login_quota_and_dry_run(self):
+        f = self.file('Star Quest.gba', GBA)
+        r = self.run_tool(f, SCREENSCRAPER_DEVPASSWORD='wrong')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('refuses the login', r.stderr)
+        self.assertNotIn('wrong', r.stderr)
+        self.assertIn('--setup', self.run_tool(f, SCREENSCRAPER_DEVPASSWORD='').stderr)
+        self.assertIn('quota', self.run_tool(self.file('Quota.gba', b'q')).stderr)
+        self.run_tool('--dry-run', f)
+        self.assertEqual(os.listdir(self.card), ['games.yaml'])
+
+    def test_list_shapes(self):
+        f = self.file('Star Quest.gba', GBA)
+        for text, before in (('', 0), ('games:\n', 0), ('games: []\n', 0), ('- {title: A, rom: roms/a.gba}\n- title: B\n  rom: "roms/b.gba"\n', 2),
+                             ('games:\n- title: A\n  rom: roms/a.gba\nother: 1\n', 1), ('games:\n    - rom: roms/a.gba\n      description: |\n        text\n        - no item\n', 1)):
+            with open(self.list, 'w') as h:
+                h.write(text)
+            r = self.run_tool('--force', f)
+            self.assertEqual(r.returncode, 0, text + r.stderr)
+            data = yaml.safe_load(content(self.list))
+            games = data['games'] if isinstance(data, dict) else data
+            self.assertEqual(len(games), before + 1, text)
+            self.assertEqual(games[-1]['rom'], 'roms/Star Quest.gba')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -39,7 +40,7 @@ static struct retro_system_av_info av;
 static enum retro_pixel_format format = RETRO_PIXEL_FORMAT_0RGB1555;
 static retro_audio_buffer_status_callback_t buffer_status;
 static const char *games_dir, *rom;
-static char save_base[512];	/* GAMES_DIR/saves/ROM name without extension */
+static char save_base[512];	/* GAMES_DIR/saves/ROM file name */
 static char **options;
 static int noptions;
 static bool in_menu;
@@ -357,6 +358,25 @@ static bool state_thumb(int slot, uint16_t *px)
 	return ok;
 }
 
+/*
+ * Saves are named after the whole file name, so that game.gba and game.md do not
+ * share one. The first version, GBA only, left the extension out: rename those.
+ */
+static void adopt_old_saves(void)
+{
+	static const char *ext[] = { "sav", "state1", "state2", "state3", "state4", "state5" };
+	char from[600], to[600];
+	int n = strlen(save_base) - 4;
+	bool renamed = false;
+	if (n < 1 || strcasecmp(save_base + n, ".gba")) return;
+	for (int i = 0; i < 6; i++) {
+		snprintf(from, sizeof(from), "%.*s.%s", n, save_base, ext[i]);
+		snprintf(to, sizeof(to), "%s.%s", save_base, ext[i]);
+		if (access(to, F_OK) && !rename(from, to)) renamed = true;
+	}
+	if (renamed) sync();	/* see write_file(): FAT has size 0 on the card until then */
+}
+
 /* ---------------------------------------------------------------- main */
 #ifndef HOST
 /* A core that asks for too much memory should get NULL, not have the game killed later */
@@ -389,9 +409,9 @@ int main(int argc, char **argv)
 	if (!display_open()) return 1;
 	input_open();
 	const char *name = strrchr(rom, '/'); name = name ? name + 1 : rom;
-	const char *dot = strrchr(name, '.');
 	snprintf(save_base, sizeof(save_base), "%s/saves", games_dir); mkdir(save_base, 0755);
-	snprintf(save_base, sizeof(save_base), "%s/saves/%.*s", games_dir, dot ? (int)(dot - name) : (int)strlen(name), name);
+	snprintf(save_base, sizeof(save_base), "%s/saves/%s", games_dir, name);
+	adopt_old_saves();
 
 	load_core(argv[2]);
 #ifndef HOST
