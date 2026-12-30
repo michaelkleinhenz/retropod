@@ -195,7 +195,7 @@ overwritten in turn, so one of them is always complete. Quitting a game in its m
 ## Licences
 
 RetroPod is GPL-2.0-or-later. It uses gpSP, Beetle PCE Fast, Gambatte, FCEUmm and BusyBox (GPL-2.0), Linux and U-Boot
-(GPL-2.0), tinyalsa (BSD), libyaml (MIT), stb (public domain), glibc (LGPL-2.1) FAKE-08 and z8lua (MIT) and
+(GPL-2.0), tinyalsa (BSD), libyaml (MIT), stb (public domain), glibc (LGPL-2.1), FAKE-08 and z8lua (MIT) and
 the font Barlow Semi Condensed (OFL, see `app/fonts/OFL.txt`). The USB FIFO patch comes
 from [f1c200s-framework](https://github.com/wdalmut/f1c200s-framework) (GPL-2.0-or-later).
 
