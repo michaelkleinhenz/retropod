@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "gfx.h"
+#include "power.h"
 #include "usb.h"
 
 #define ASKED "/tmp/retropod.usb"
@@ -73,8 +74,8 @@ static void traffic(unsigned *rd, unsigned *wr)
 	static char path[80];
 	char s[200];
 	if (!*path && line("/tmp/card", s, sizeof(s))) {
-		char *p = strstr(s, " P=/dev/");
-		if (p) { p += 8; p[strcspn(p, " ")] = 0; snprintf(path, sizeof(path), "/sys/class/block/%.40s2/stat", p); }
+		char *p = strstr(s, " G=/dev/");
+		if (p) { p += 8; p[strcspn(p, " ")] = 0; snprintf(path, sizeof(path), "/sys/class/block/%.40s/stat", p); }
 	}
 	*rd = *wr = 0;
 	if (line(path, s, sizeof(s))) sscanf(s, "%*u %*u %u %*u %*u %*u %u", rd, wr);
@@ -99,19 +100,20 @@ static void centred(int font, int size, int y, uint16_t c, const char *s)
 /* flow: 0 nothing, 1 to the device, -1 to the computer */
 static void draw(const char *title, const char *a, const char *b, const char *key, bool on, int flow)
 {
-	static uint16_t still[SCREEN_W * SCREEN_H]; static bool have; static char version[40];
+	enum { X = WIDER / 2 };	/* the picture is as wide as the first device */
+	static uint16_t still[PX_W * PX_H]; static bool have; static char version[40];
 	float t = (float)fmod(now(), 628.3);
 	if (!have) {	/* what does not move is drawn once: the processor is needed for the copying */
 		const uint16_t metal = RGB(196, 202, 220), dark = RGB(22, 25, 38);
 		fill(&screen, 0, 0, SCREEN_W, SCREEN_H, RGB(8, 9, 16));
-		gfx_glow(84, 110, 140, 100, RGB(30, 80, 170), 130);
-		gfx_glow(240, 110, 140, 100, RGB(150, 40, 90), 130);
-		gfx_round(&screen, 40, 68, 84, 56, 6, metal, 256); gfx_round(&screen, 44, 72, 76, 48, 3, dark, 256);
-		gfx_round(&screen, 30, 125, 104, 7, 3, metal, 256);
-		gfx_round(&screen, 200, 74, 88, 48, 8, metal, 256); gfx_round(&screen, 219, 79, 50, 38, 2, dark, 256);
-		fill(&screen, 208, 90, 3, 11, dark); fill(&screen, 204, 94, 11, 3, dark);
-		gfx_round(&screen, 275, 98, 5, 5, 2, RGB(92, 222, 120), 256); gfx_round(&screen, 280, 92, 5, 5, 2, RGB(255, 82, 92), 256);
-		gfx_round(&screen, 270, 92, 5, 5, 2, RGB(64, 170, 255), 256); gfx_round(&screen, 275, 86, 5, 5, 2, RGB(255, 206, 62), 256);
+		gfx_glow(X + 84, 110, 140, 100, RGB(30, 80, 170), 130);
+		gfx_glow(X + 240, 110, 140, 100, RGB(150, 40, 90), 130);
+		gfx_round(&screen, X + 40, 68, 84, 56, 6, metal, 256); gfx_round(&screen, X + 44, 72, 76, 48, 3, dark, 256);
+		gfx_round(&screen, X + 30, 125, 104, 7, 3, metal, 256);
+		gfx_round(&screen, X + 200, 74, 88, 48, 8, metal, 256); gfx_round(&screen, X + 219, 79, 50, 38, 2, dark, 256);
+		fill(&screen, X + 208, 90, 3, 11, dark); fill(&screen, X + 204, 94, 11, 3, dark);
+		gfx_round(&screen, X + 275, 98, 5, 5, 2, RGB(92, 222, 120), 256); gfx_round(&screen, X + 280, 92, 5, 5, 2, RGB(255, 82, 92), 256);
+		gfx_round(&screen, X + 270, 92, 5, 5, 2, RGB(64, 170, 255), 256); gfx_round(&screen, X + 275, 86, 5, 5, 2, RGB(255, 206, 62), 256);
 		line("/etc/retropod/version", version, sizeof(version));
 		memcpy(still, screen.px, sizeof(still)); have = true;
 	}
@@ -120,18 +122,18 @@ static void draw(const char *title, const char *a, const char *b, const char *ke
 	for (int i = 0; i < 9; i++) {	/* the cable: dots that run while something is copied */
 		float p = i / 9.0f + (flow ? (float)fmod(t * 0.9f, 1) * flow + 1 : 0);
 		p -= floorf(p);
-		int x = 136 + (int)(p * 62), edge = p < 0.12f ? (int)(p / 0.12f * 256) : p > 0.88f ? (int)((1 - p) / 0.12f * 256) : 256;
+		int x = X + 136 + (int)(p * 62), edge = p < 0.12f ? (int)(p / 0.12f * 256) : p > 0.88f ? (int)((1 - p) / 0.12f * 256) : 256;
 		gfx_round(&screen, x - 2, 96, 5, 5, 2, on ? ACCENT : RGB(90, 94, 110), flow ? edge : 256);
 	}
 	if (on) {	/* the same folder on both sides */
 		int glow = flow ? 256 : 190 + (int)(60 * sinf(t * 2));
 		for (int i = 0; i < 2; i++) {
-			int x = i ? 232 : 68, y = i ? 88 : 84;
+			int x = X + (i ? 232 : 68), y = i ? 88 : 84;
 			gfx_round(&screen, x, y, 12, 8, 2, RGB(255, 190, 60), glow); gfx_round(&screen, x, y + 3, 25, 17, 2, RGB(255, 206, 92), glow);
 		}
 	}
 	if (a) centred(FONT_BOLD, 15, 160, C_TEXT, a);
-	if (b) text_wrap(&screen, FONT_TEXT, 14, 28, 181, 17, 266, 2, 0, C_DIM, b);
+	if (b) text_wrap(&screen, FONT_TEXT, 14, X + 28, 181, 17, 266, 2, 0, C_DIM, b);
 	if (key) hint(28, 229, "B", key, ACCENT, 256);
 	int w = text_width(FONT_TEXT, 12, version);
 	text(&screen, FONT_TEXT, 12, SCREEN_W - 12 - w, 229, RGB(110, 114, 130), version);
@@ -157,6 +159,7 @@ void usb_run(const char *dir)
 	int state = NOTHING, flow = 0;
 	bool seen = false, dim = false;
 
+	power_hold = true;	/* the computer is using the card */
 	settings_load(dir);
 	settings_apply();
 	setpriority(PRIO_PROCESS, 0, 5);

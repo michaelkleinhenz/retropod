@@ -1,0 +1,10 @@
+  The letters are those on the buttons. L2 and R2 do the same as L1 and R1.
+  The volume keys always work, and their setting counts for all games.
+
+  Close the lid or press the power key: the device sleeps, and goes on where it
+  was. Hold the power key for two seconds to switch it off. Either way your game
+  is on the card before, and the next start offers to continue.
+
+  The card belongs into the slot TF1. You can keep your games on a second card
+  in TF2 instead: RetroPod uses it if there is a games.yaml on it, next to the
+  folders roms and art. It may be FAT32 or exFAT.

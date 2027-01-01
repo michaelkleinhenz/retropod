@@ -36,8 +36,7 @@ Over USB
   To update RetroPod, copy retropod-update.zip onto this drive.
 
 Buttons
-  A is the lower, B the right, X the left and Y the upper button. RetroPod asks
-  for them once. "Set up buttons" in the settings asks again.
+@BUTTONS@
 
   On the shelf  Left and Right browse, A plays, X shows the details,
                 Y marks a favorite with a star, Up shows all games or only

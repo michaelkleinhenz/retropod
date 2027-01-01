@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""mkgames.py FOLDER IMAGE START_SECTOR
+"""mkgames.py FOLDER IMAGE START_SECTOR GIGABYTES
 
 Makes the FAT32 file system for the GAMES partition with the content of FOLDER.
-It is about 320 MB, but its allocation tables cover 32 GB, so that gamespart can
-grow it on the device. Needs mkfs.vfat and mcopy."""
+It has room for about 250 MB, but its allocation tables cover the given size, so
+that gamespart can grow it on the device. Needs mkfs.vfat and mcopy."""
 import os
 import struct
 import subprocess
@@ -11,9 +11,9 @@ import sys
 
 CLUSTER = 8                 # sectors, 4 KB
 CLUSTERS_NOW = 66000        # FAT32 needs at least 65525
-CLUSTERS_MAX = 32 * 1024 ** 3 // 4096 - 100000
 
 folder, image, start = sys.argv[1], sys.argv[2], sys.argv[3]
+CLUSTERS_MAX = int(sys.argv[4]) * 1024 ** 3 // 4096 - 100000
 if os.path.exists(image):
     os.unlink(image)
 with open(image, 'wb') as f:

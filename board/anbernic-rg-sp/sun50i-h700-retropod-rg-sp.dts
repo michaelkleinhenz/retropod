@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+/*
+ * RetroPod on the Anbernic RG SP. Everything about the board comes from the files of the RG35XX
+ * family in the kernel and from ROCKNIX. What differs here:
+ * - The buttons are ordinary GPIO keys. There are no sticks, so no driver for them is needed.
+ * - The USB-C port is always a device: a drive or a service shell on a computer.
+ * - HDMI and the radio are switched off; RetroPod does not use them yet.
+ */
+#include "sun50i-h700-anbernic-rg35xx-sp.dts"
+
+/delete-node/ &joypad;
+
+/ {
+	model = "Anbernic RG SP";
+	compatible = "anbernic,rg-sp", "allwinner,sun50i-h700";
+
+	/delete-node/ connector;
+
+	/* Keeps what the kernel says when it crashes; U-Boot and the memory test leave it alone */
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		ramoops@60000000 {
+			compatible = "ramoops";
+			reg = <0x0 0x60000000 0x0 0x40000>;
+			record-size = <0x10000>;
+		};
+	};
+
+	/* The codes say what is printed on the buttons: A right, B below, X above, Y left */
+	gpio-keys-gamepad {
+		compatible = "gpio-keys";
+
+		button-a { label = "A"; gpios = <&pio 0 0 GPIO_ACTIVE_LOW>; linux,code = <BTN_EAST>; }; /* PA0 */
+		button-b { label = "B"; gpios = <&pio 0 1 GPIO_ACTIVE_LOW>; linux,code = <BTN_SOUTH>; }; /* PA1 */
+		button-x { label = "X"; gpios = <&pio 0 3 GPIO_ACTIVE_LOW>; linux,code = <BTN_NORTH>; }; /* PA3 */
+		button-y { label = "Y"; gpios = <&pio 0 2 GPIO_ACTIVE_LOW>; linux,code = <BTN_WEST>; }; /* PA2 */
+		button-up { label = "Up"; gpios = <&pio 0 6 GPIO_ACTIVE_LOW>; linux,code = <BTN_DPAD_UP>; }; /* PA6 */
+		button-down { label = "Down"; gpios = <&pio 4 0 GPIO_ACTIVE_LOW>; linux,code = <BTN_DPAD_DOWN>; }; /* PE0 */
+		button-left { label = "Left"; gpios = <&pio 0 8 GPIO_ACTIVE_LOW>; linux,code = <BTN_DPAD_LEFT>; }; /* PA8 */
+		button-right { label = "Right"; gpios = <&pio 0 9 GPIO_ACTIVE_LOW>; linux,code = <BTN_DPAD_RIGHT>; }; /* PA9 */
+		button-select { label = "Select"; gpios = <&pio 0 5 GPIO_ACTIVE_LOW>; linux,code = <BTN_SELECT>; }; /* PA5 */
+		button-start { label = "Start"; gpios = <&pio 0 4 GPIO_ACTIVE_LOW>; linux,code = <BTN_START>; }; /* PA4 */
+		button-menu { label = "Menu"; gpios = <&pio 4 3 GPIO_ACTIVE_LOW>; linux,code = <BTN_MODE>; }; /* PE3 */
+		button-l1 { label = "L1"; gpios = <&pio 0 10 GPIO_ACTIVE_LOW>; linux,code = <BTN_TL>; }; /* PA10 */
+		button-l2 { label = "L2"; gpios = <&pio 0 11 GPIO_ACTIVE_LOW>; linux,code = <BTN_TL2>; }; /* PA11 */
+		button-r1 { label = "R1"; gpios = <&pio 0 12 GPIO_ACTIVE_LOW>; linux,code = <BTN_TR>; }; /* PA12 */
+		button-r2 { label = "R2"; gpios = <&pio 0 7 GPIO_ACTIVE_LOW>; linux,code = <BTN_TR2>; }; /* PA7 */
+	};
+
+	vibrator {
+		compatible = "pwm-vibrator";
+		pwms = <&pwm 2 1000000 0>;
+		pwm-names = "enable";
+		pinctrl-0 = <&pwm2_pin>;
+		pinctrl-names = "default";
+	};
+};
+
+&panel {
+	compatible = "anbernic,rg34xx-sp-v2-panel", "panel-mipi-dpi-spi";
+};
+
+&usbotg {
+	dr_mode = "peripheral";
+};
+&ehci0 { status = "disabled"; };
+&ohci0 { status = "disabled"; };
+
+/delete-node/ &hdmi_out_con;
+&hdmi { status = "disabled"; };
+&ahub1_mach_hdmi { status = "disabled"; };
+
+/* Wi-Fi and Bluetooth */
+&mmc1 { status = "disabled"; };
+&uart1 { status = "disabled"; };

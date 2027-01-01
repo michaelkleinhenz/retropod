@@ -1,16 +1,25 @@
 # Launcher and player. Needs STB, LIBYAML and, for the device, TINYALSA source folders.
 #   make HOST=1                      development build for this computer
 #   make CROSS_COMPILE=arm-linux-... device build
+#   BOARD=rg-sp                      for the Anbernic RG SP, otherwise for the TrimUI Model S
 CC = $(CROSS_COMPILE)gcc
 O ?= build
 CFLAGS += -O2 -Wall -Wextra -Wno-unused-function -I$(STB) -I$(LIBYAML)/include -I$(O) \
 	-DYAML_DECLARE_STATIC -DYAML_VERSION_STRING='"0.2.5"' -DYAML_VERSION_MAJOR=0 -DYAML_VERSION_MINOR=2 -DYAML_VERSION_PATCH=5
-COMMON = src/ui.c src/gfx.c src/audio.c src/menu.c $(O)/fonts.c
+COMMON = src/ui.c src/gfx.c src/audio.c src/menu.c src/power.c src/kms.c $(O)/fonts.c
 YAML = $(addprefix $(LIBYAML)/src/,api.c loader.c parser.c reader.c scanner.c)
+ifeq ($(BOARD),rg-sp)
+CFLAGS += -DBOARD_RG_SP
+endif
 ifdef HOST
 CFLAGS += -DHOST -g
 else
-CFLAGS += -marm -march=armv5te -mtune=arm926ej-s -mfloat-abi=soft -I$(TINYALSA)/include
+CFLAGS += -I$(TINYALSA)/include
+ifeq ($(BOARD),rg-sp)
+CFLAGS += -marm -march=armv7-a -mfpu=neon-vfpv4 -mtune=cortex-a53 -mfloat-abi=hard
+else
+CFLAGS += -marm -march=armv5te -mtune=arm926ej-s -mfloat-abi=soft
+endif
 COMMON += $(addprefix $(TINYALSA)/src/,limits.c mixer.c mixer_hw.c pcm.c pcm_hw.c snd_card_plugin.c)
 endif
 

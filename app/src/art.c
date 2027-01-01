@@ -50,8 +50,8 @@ static image_t *image_open(const char *path)
 	image_t *im;
 	int w, h, n;
 	if (!path || !*path) return 0;
-	/* 64 MB of memory: refuse pictures that would not fit */
-	if (!stbi_info(path, &w, &h, &n) || (long)w * h > 4000000) { fprintf(stderr, "picture not usable: %s\n", path); return 0; }
+	/* Refuse pictures that would not fit into the memory */
+	if (!stbi_info(path, &w, &h, &n) || (long)w * h > MAX_PICTURE) { fprintf(stderr, "picture not usable: %s\n", path); return 0; }
 	uint8_t *d = stbi_load(path, &w, &h, &n, 4);
 	if (!d) { fprintf(stderr, "%s: %s\n", path, stbi_failure_reason()); return 0; }
 	im = malloc(sizeof(*im));
@@ -185,12 +185,12 @@ static image_t *invent(const char *title, int w, int h)
 static void write_title(image_t *im, const char *title)
 {
 	canvas_t c = { calloc(im->w * im->h, 2), im->w, im->w, im->h };
-	int size = im->h > 200 ? 34 : 19, line = size, lines;
+	int size = im->h > 200 * U ? 34 : 19, line = size, lines, w = im->w / U, h = im->h / U;	/* units */
 	if (!c.px) return;
 	art_lock();
-	lines = text_wrap(0, FONT_TITLE, size, 0, 0, line, im->w - 16, 4, 0, 0, title);
+	lines = text_wrap(0, FONT_TITLE, size, 0, 0, line, w - 16, 4, 0, 0, title);
 	if (lines > 4) lines = 4;
-	text_wrap(&c, FONT_TITLE, size, 8, im->h - 10 - (lines - 1) * line, line, im->w - 16, 4, 0, 0xffff, title);
+	text_wrap(&c, FONT_TITLE, size, 8, h - 10 - (lines - 1) * line, line, w - 16, 4, 0, 0xffff, title);
 	art_unlock();
 	for (int i = 0; i < im->w * im->h; i++) {
 		int a = c.px[i] >> 5 & 63, y = i / im->w; uint8_t *p = im->rgba + i * 4;
@@ -203,22 +203,24 @@ static void write_title(image_t *im, const char *title)
 /* A logo made of the title: slanted letters, white running into the colour of the game */
 static image_t *title_logo(const char *title, uint16_t accent)
 {
+	enum { W = ART_LOGO_W / U, H = ART_LOGO_H / U };
 	int size = 40, line, lines, w = 0;
 	art_lock();
 	for (;; size -= 2) {
 		line = size * 9 / 10;
 		int max = size > 30 ? 1 : 2;
-		lines = text_wrap(0, FONT_TITLE, size, 0, 0, line, ART_LOGO_W - 8, max, 0, 0, title);
+		lines = text_wrap(0, FONT_TITLE, size, 0, 0, line, W - 8, max, 0, 0, title);
 		if (lines <= max || size <= 20) break;
 	}
 	if (lines > 2) lines = 2;
 	canvas_t c = { calloc(ART_LOGO_W * ART_LOGO_H, 2), ART_LOGO_W, ART_LOGO_W, ART_LOGO_H };
-	int top = (ART_LOGO_H - lines * line) / 2;
-	if (c.px) text_wrap(&c, FONT_TITLE, size, 4, top + size * 8 / 10, line, ART_LOGO_W - 8, 2, 0, 0xffff, title);
+	int top = (H - lines * line) / 2;
+	if (c.px) text_wrap(&c, FONT_TITLE, size, 4, top + size * 8 / 10, line, W - 8, 2, 0, 0xffff, title);
 	art_unlock();
 	if (!c.px) return 0;
-	for (int i = 0; i < ART_LOGO_W * ART_LOGO_H; i++) if (c.px[i] && i % ART_LOGO_W + 2 > w) w = i % ART_LOGO_W + 2;
-	if (w < 8) w = 8;
+	for (int i = 0; i < ART_LOGO_W * ART_LOGO_H; i++) if (c.px[i] && i % ART_LOGO_W + 2 * U > w) w = i % ART_LOGO_W + 2 * U;
+	if (w < 8 * U) w = 8 * U;
+	line *= U; top *= U;
 	if (w > ART_LOGO_W) w = ART_LOGO_W;
 	image_t *im = image_new(w, ART_LOGO_H);
 	int r = accent >> 11 << 3, g = (accent >> 5 & 63) << 2, b = (accent & 31) << 3;
@@ -235,7 +237,7 @@ static image_t *title_logo(const char *title, uint16_t accent)
 /* A soft shadow lifts the logo off any picture; dark logos get a light one */
 static image_t *with_shadow(const image_t *s)
 {
-	enum { PAD = 8 };
+	enum { PAD = 8 * U, R = 3 * U, N = 2 * R + 1 };
 	int w = s->w + 2 * PAD, h = s->h + 2 * PAD;
 	image_t *im = image_new(w, h);
 	uint8_t *a = calloc(w * h, 2), *t = a ? a + w * h : 0;
@@ -243,13 +245,13 @@ static image_t *with_shadow(const image_t *s)
 	if (!im || !a) { image_free(im); free(a); return 0; }
 	for (int y = 0; y < s->h; y++) for (int x = 0; x < s->w; x++) {
 		const uint8_t *p = s->rgba + (y * s->w + x) * 4;
-		a[(y + PAD + 1) * w + x + PAD] = p[3];
+		a[(y + PAD + U) * w + x + PAD] = p[3];
 		lum += (p[0] * 3 + p[1] * 6 + p[2]) / 10 * p[3]; sum += p[3];
 	}
 	int tone = lum / sum < 56 ? 255 : 0;
 	for (int pass = 0; pass < 2; pass++) {	/* blur across, then down */
-		for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int n = 0; for (int k = -3; k <= 3; k++) if (x + k >= 0 && x + k < w) n += a[y * w + x + k]; t[y * w + x] = n / 7; }
-		for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int n = 0; for (int k = -3; k <= 3; k++) if (y + k >= 0 && y + k < h) n += t[(y + k) * w + x]; a[y * w + x] = n / 7; }
+		for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int n = 0; for (int k = -R; k <= R; k++) if (x + k >= 0 && x + k < w) n += a[y * w + x + k]; t[y * w + x] = n / N; }
+		for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int n = 0; for (int k = -R; k <= R; k++) if (y + k >= 0 && y + k < h) n += t[(y + k) * w + x]; a[y * w + x] = n / N; }
 	}
 	for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
 		uint8_t *d = im->rgba + (y * w + x) * 4;
@@ -271,7 +273,7 @@ static void cache_name(char *s, size_t n, const game_t *g, int kind)
 {
 	/* What the picture is made of: any change gives a new name */
 	const char *from[] = { g->box, g->logo, g->screenshot };
-	char key[1600]; int len = snprintf(key, sizeof(key), "%d|%d|%s", FORMAT, kind, g->title);
+	char key[1600]; int len = U == 1 ? snprintf(key, sizeof(key), "%d|%d|%s", FORMAT, kind, g->title) : snprintf(key, sizeof(key), "%d|%d|%d|%s", FORMAT, kind, PX_H, g->title);
 	for (int i = 0; i < 3 && len < (int)sizeof(key); i++) {
 		struct stat st;
 		if (from[i] && *from[i] && !stat(from[i], &st)) len += snprintf(key + len, sizeof(key) - len, "|%s|%ld|%ld", from[i], (long)st.st_size, (long)st.st_mtime);
@@ -312,8 +314,8 @@ static tex_t *make(const game_t *g, int kind, uint16_t *accent)
 		src = image_open(g->box);
 		if (src) im = image_fit(src, ART_BOX, ART_BOX);
 		else {
-			if ((src = image_open(g->screenshot))) im = image_cover(src, 92, ART_BOX);
-			else im = invent(g->title, 92, ART_BOX);
+			if ((src = image_open(g->screenshot))) im = image_cover(src, 92 * U, ART_BOX);
+			else im = invent(g->title, 92 * U, ART_BOX);
 			if (im) write_title(im, g->title);
 		}
 		if (im) *accent = accent_of(im);
@@ -340,8 +342,12 @@ static tex_t *make(const game_t *g, int kind, uint16_t *accent)
 	return t;
 }
 
+/* Large pictures take as long to read as to make where the processor is fast */
+#define CACHED(kind) (U == 1 || (kind) != BG)
+
 static tex_t *load(int i, int kind, uint16_t *accent)
 {
+	if (!CACHED(kind)) return make(&games[i], kind, accent);
 	char path[600];
 	cache_name(path, sizeof(path), &games[i], kind);
 	tex_t *t = cache_read(path, accent);
@@ -399,7 +405,7 @@ static bool work(void)
 		char path[600]; uint16_t accent = RGB(150, 170, 200);
 		i = warm / KINDS; kind = warm % KINDS; warm++;
 		cache_name(path, sizeof(path), &games[i], kind);
-		if (access(path, F_OK)) {
+		if (CACHED(kind) && access(path, F_OK)) {
 			if (kind == LOGO) { char box[600]; cache_name(box, sizeof(box), &games[i], BOX); tex_free(cache_read(box, &accent)); }
 			tex_free(load(i, kind, &accent));
 		}

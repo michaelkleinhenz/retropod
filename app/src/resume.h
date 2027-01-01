@@ -28,5 +28,6 @@ bool resume_read(const char *games_dir, snap_t *head, void **state);
 void resume_start(const char *games_dir, const char *rom, size_t size);
 snap_t *resume_next(void **state);	/* to be filled in; 0 while the last one is still being written */
 void resume_write(void);		/* writes it in the background */
+void resume_wait(void);			/* until the last one is on the card */
 void resume_end(void);			/* the game was ended: nothing to continue */
 #endif

@@ -4,14 +4,14 @@
 #include <string.h>
 #include "gfx.h"
 
-static uint16_t pixels[SCREEN_W * SCREEN_H] __attribute__((aligned(32)));
-canvas_t screen = { pixels, SCREEN_W, SCREEN_W, SCREEN_H };
+static uint16_t pixels[PX_W * PX_H] __attribute__((aligned(32)));
+canvas_t screen = { pixels, PX_W, PX_W, PX_H };
 
 void screen_show(void)
 {
 	uint16_t *d = display_back();
-	if (display_stride == SCREEN_W) memcpy(d, pixels, sizeof(pixels));
-	else for (int y = 0; y < SCREEN_H; y++) memcpy(d + y * display_stride, pixels + y * SCREEN_W, SCREEN_W * 2);
+	if (display_stride == PX_W) memcpy(d, pixels, sizeof(pixels));
+	else for (int y = 0; y < PX_H; y++) memcpy(d + y * display_stride, pixels + y * PX_W, PX_W * 2);
 	display_flip(true);
 }
 
@@ -81,22 +81,22 @@ void gfx_background(const tex_t *a, int ax, int ay, const tex_t *b, int bx, int 
 	uint32_t f = floor | (uint32_t)floor << 16, g1 = PART1(f), g2 = PART2(f), tb = t, ta = 32 - t;
 	if (b && t >= 32) { a = b; ax = bx; ay = by; b = 0; }
 	if (t <= 0) b = 0;
-	for (int y = 0; y < SCREEN_H; y++) {
-		pair_t *d = (pair_t *)(pixels + y * SCREEN_W);
+	for (int y = 0; y < PX_H; y++) {
+		pair_t *d = (pair_t *)(pixels + y * PX_W);
 		const uint16_t *pa = a->px + (y + ay) * a->w + ax, *pb = b ? b->px + (y + by) * b->w + bx : pa;
 		bool oa = (uintptr_t)pa & 2, ob = (uintptr_t)pb & 2;
 		const pair_t *p = (const pair_t *)(pa - oa), *q = (const pair_t *)(pb - ob);
 		uint32_t ra = oa ? *p++ : 0, rb = ob ? *q++ : 0;
 		/* The darkness has quarter steps: neighbouring parts share them out, which hides the bands */
-		uint32_t t1 = (dark[y] + (y & 1 ? 3 : 0)) >> 2, t2 = (dark[y] + (y & 1 ? 1 : 2)) >> 2;
+		uint32_t t1 = (dark[y / U] + (y & 1 ? 3 : 0)) >> 2, t2 = (dark[y / U] + (y & 1 ? 1 : 2)) >> 2;
 		uint32_t f1 = g1 * t1, f2 = g2 * t2, k1 = 32 - t1, k2 = 32 - t2;
 		if (!b) {
-			for (int x = 0; x < SCREEN_W / 2; x++) {
+			for (int x = 0; x < PX_W / 2; x++) {
 				uint32_t w = NEXT(p, oa, ra);
 				d[x] = PAIR(PART1(w) * k1 + f1, PART2(w) * k2 + f2);
 			}
 		} else {
-			for (int x = 0; x < SCREEN_W / 2; x++) {
+			for (int x = 0; x < PX_W / 2; x++) {
 				uint32_t w = NEXT(p, oa, ra), v = NEXT(q, ob, rb);
 				uint32_t u1 = (PART1(w) * ta + PART1(v) * tb) >> 5 & M1, u2 = (PART2(w) * ta + PART2(v) * tb) >> 5 & M2;
 				d[x] = PAIR(u1 * k1 + f1, u2 * k2 + f2);
@@ -108,17 +108,18 @@ void gfx_background(const tex_t *a, int ax, int ay, const tex_t *b, int bx, int 
 void gfx_glow(int cx, int cy, int rx, int ry, uint16_t color, int strength)
 {
 	static uint8_t fall[257];
+	cx *= U; cy *= U; rx *= U; ry *= U;
 	if (!fall[0]) for (int i = 0; i <= 256; i++) { float v = 1 - i / 256.0f; fall[i] = (uint8_t)(255 * v * v * v); }
 	if (strength <= 0 || rx < 1 || ry < 1) return;
 	uint32_t c = color | (uint32_t)color << 16, c1 = PART1(c), c2 = PART2(c);
-	int kx = (256 << 12) / (rx * rx), ky = (256 << 12) / (ry * ry);
-	int x0 = (cx - rx < 0 ? 0 : cx - rx) & ~1, x1 = cx + rx > SCREEN_W ? SCREEN_W : cx + rx;
-	for (int y = cy - ry < 0 ? 0 : cy - ry; y < cy + ry && y < SCREEN_H; y++) {
-		uint16_t *d = pixels + y * SCREEN_W;
-		int dy = (y - cy) * (y - cy) * ky >> 12;
+	int kx = (256 << 20) / (rx * rx), ky = (256 << 20) / (ry * ry);
+	int x0 = (cx - rx < 0 ? 0 : cx - rx) & ~1, x1 = cx + rx > PX_W ? PX_W : cx + rx;
+	for (int y = cy - ry < 0 ? 0 : cy - ry; y < cy + ry && y < PX_H; y++) {
+		uint16_t *d = pixels + y * PX_W;
+		int dy = (y - cy) * (y - cy) * ky >> 20;
 		if (dy > 255) continue;
 		for (int x = x0; x < x1; x += 2) {
-			int q = dy + ((x - cx) * (x - cx) * kx >> 12);
+			int q = dy + ((x - cx) * (x - cx) * kx >> 20);
 			if (q > 255) continue;
 			/* 0..32 with the remainder shared out between neighbours */
 			uint32_t t = (fall[q] * strength + (((x >> 1 ^ y) & 1) << 10) + ((y & 1) << 9)) >> 11, k = 32 - t;
@@ -135,6 +136,7 @@ void gfx_sprite(canvas_t *c, const tex_t *t, float cx, float cy, float scale, in
 {
 	if (!t || alpha <= 0 || scale <= 0.02f) return;
 	if (alpha > 256) alpha = 256;
+	cx *= U; cy *= U;
 	int w = (int)(t->w * scale + 0.5f), h = (int)(t->h * scale + 0.5f);
 	int x0 = (int)floorf(cx - w * 0.5f + 0.5f), y0 = (int)floorf(cy - h * 0.5f + 0.5f);
 	if (w < 1 || h < 1) return;
@@ -182,15 +184,15 @@ void gfx_sprite(canvas_t *c, const tex_t *t, float cx, float cy, float scale, in
 
 void gfx_picture(const uint16_t *px, int pw, int ph, float fx, float fy, float fw, float fh)
 {
-	int x0 = (int)floorf(fx + 0.5f), y0 = (int)floorf(fy + 0.5f), w = (int)(fw + 0.5f), h = (int)(fh + 0.5f);
+	int x0 = (int)floorf(fx * U + 0.5f), y0 = (int)floorf(fy * U + 0.5f), w = (int)(fw * U + 0.5f), h = (int)(fh * U + 0.5f);
 	if (w < 1 || h < 1) return;
 	int sx = (pw << 16) / w, sy = (ph << 16) / h;
-	for (int j = y0 < 0 ? -y0 : 0; j < h && y0 + j < SCREEN_H; j++) {
+	for (int j = y0 < 0 ? -y0 : 0; j < h && y0 + j < PX_H; j++) {
 		int v = j * sy + sy / 2 - 32768; if (v < 0) v = 0;
 		int iy = v >> 16; uint32_t ty = v >> 11 & 31;
 		const uint16_t *p = px + iy * pw, *q = iy + 1 < ph ? p + pw : p;
-		uint16_t *d = pixels + (y0 + j) * SCREEN_W + x0;
-		for (int i = x0 < 0 ? -x0 : 0; i < w && x0 + i < SCREEN_W; i++) {
+		uint16_t *d = pixels + (y0 + j) * PX_W + x0;
+		for (int i = x0 < 0 ? -x0 : 0; i < w && x0 + i < PX_W; i++) {
 			int u = i * sx + sx / 2 - 32768; if (u < 0) u = 0;
 			int ix = u >> 16, more = ix + 1 < pw; uint32_t tx = u >> 11 & 31;
 			uint32_t m = MIX(SPREAD(p[ix]), SPREAD(p[ix + more]), tx), n = MIX(SPREAD(q[ix]), SPREAD(q[ix + more]), tx);
@@ -201,56 +203,57 @@ void gfx_picture(const uint16_t *px, int pw, int ph, float fx, float fy, float f
 
 void gfx_round(canvas_t *c, int x, int y, int w, int h, int r, uint16_t color, int alpha)
 {
+	x *= U; y *= U; w *= U; h *= U; r *= U;
 	if (r * 2 > h) r = h / 2;
 	if (r * 2 > w) r = w / 2;
 	for (int j = 0; j < h; j++) {
 		int k = j < r ? r - j : j >= h - r ? j - (h - r) + 1 : 0;
-		if (!k) { shade(c, x, y + j, w, 1, color, alpha); continue; }
+		if (!k) { shade_px(c, x, y + j, w, 1, color, alpha); continue; }
 		float in = r - sqrtf((float)(r * r) - (k - 0.5f) * (k - 0.5f));
 		int full = (int)ceilf(in), part = (int)((full - in) * alpha);
-		shade(c, x + full, y + j, w - 2 * full, 1, color, alpha);
-		if (full) { shade(c, x + full - 1, y + j, 1, 1, color, part); shade(c, x + w - full, y + j, 1, 1, color, part); }
+		shade_px(c, x + full, y + j, w - 2 * full, 1, color, alpha);
+		if (full) { shade_px(c, x + full - 1, y + j, 1, 1, color, part); shade_px(c, x + w - full, y + j, 1, 1, color, part); }
 	}
 }
 
 void gfx_frost(uint16_t *dst, const uint16_t *src)
 {
-	enum { S = 16, W = SCREEN_W / S, H = SCREEN_H / S };
+	enum { S = FROST * U, STEP = S / 8, W = PX_W / S, H = PX_H / S };	/* 8 x 8 samples of each field */
 	static uint32_t small[H + 2][W + 2];
 	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
 		uint32_t r = 0, g = 0, b = 0;
-		for (int j = 0; j < S; j += 2) for (int i = 0; i < S; i += 2) {
-			uint16_t p = src[(y * S + j) * SCREEN_W + x * S + i];
+		for (int j = 0; j < 8 * STEP; j += STEP) for (int i = 0; i < 8 * STEP; i += STEP) {
+			uint16_t p = src[(y * S + j) * PX_W + x * S + i];
 			r += p >> 11; g += p >> 5 & 63; b += p & 31;
 		}
 		small[y + 1][x + 1] = SPREAD((r >> 6) << 11 | (g >> 6) << 5 | b >> 6);
 	}
 	for (int y = 1; y <= H; y++) { small[y][0] = small[y][1]; small[y][W + 1] = small[y][W]; }
 	memcpy(small[0], small[1], sizeof(small[0])); memcpy(small[H + 1], small[H], sizeof(small[0]));
-	for (int y = 0; y < SCREEN_H; y++) {
+	for (int y = 0; y < PX_H; y++) {
 		int v = y + S / 2, iy = v / S, fy = v % S * 32 / S;
-		for (int x = 0; x < SCREEN_W; x++) {
+		for (int x = 0; x < PX_W; x++) {
 			int u = x + S / 2, ix = u / S;
 			uint32_t fx = u % S * 32 / S;
 			uint32_t m = MIX(small[iy][ix], small[iy][ix + 1], fx), n = MIX(small[iy + 1][ix], small[iy + 1][ix + 1], fx);
 			m = MIX(m, n, (uint32_t)fy);
-			dst[y * SCREEN_W + x] = JOIN(m);
+			dst[y * PX_W + x] = JOIN(m);
 		}
 	}
 }
 
 /* ---------------------------------------------------------------- boxes */
-#define FOCUS 420.0f	/* distance of the eye */
-#define DEPTH 15.0f	/* of a box */
-#define MIRROR 30	/* lines of the reflection */
+#define FOCUS (420.0f * U)	/* distance of the eye */
+#define DEPTH (15.0f * U)	/* of a box */
+#define MIRROR (30 * U)	/* lines of the reflection */
 
 /* One upright side of a box, from (x0, z0) to (x1, z1) seen from above, origin in the middle of the box */
 static void side(const box_t *b, const tex_t *tex, float x0, float z0, float x1, float z1, float height, int bright, bool shine)
 {
 	float s0 = FOCUS / (FOCUS + z0), s1 = FOCUS / (FOCUS + z1), left = b->x + x0 * s0, right = b->x + x1 * s1;
 	float mid = b->bottom - height * 0.5f, dx = x1 - x0, dz = z1 - z0;
-	if (right - left < 0.3f || right <= 0 || left >= SCREEN_W || bright <= 0) return;
-	int c0 = left < 0 ? 0 : (int)floorf(left), c1 = right > SCREEN_W ? SCREEN_W : (int)ceilf(right);
+	if (right - left < 0.3f || right <= 0 || left >= PX_W || bright <= 0) return;
+	int c0 = left < 0 ? 0 : (int)floorf(left), c1 = right > PX_W ? PX_W : (int)ceilf(right);
 	const uint32_t plain = SPREAD(b->spine);
 	const bool fine = b->scale > 0.8f;	/* small boxes are squeezed so much that it makes no difference */
 	for (int col = c0; col < c1; col++) {
@@ -275,12 +278,12 @@ static void side(const box_t *b, const tex_t *tex, float x0, float z0, float x1,
 		}
 		uint32_t light = bright;
 		if (!tex && (col == c0 || col == c1 - 1)) light = light * 3 / 4;
-		int y = y0 < 0 ? 0 : y0, stop = y1 > SCREEN_H ? SCREEN_H : y1;
-		uint16_t *d = pixels + y * SCREEN_W + col;
+		int y = y0 < 0 ? 0 : y0, stop = y1 > PX_H ? PX_H : y1;
+		uint16_t *d = pixels + y * PX_W + col;
 		int v = tex ? (int)((int64_t)(y * 65536 + 32768 - top) * step >> 16) - 32768 : 0;
 		if (!tex && edge == 32) {
 			uint32_t m = plain * light >> 5 & MASK; uint16_t c = JOIN(m);
-			for (; y < stop; y++, d += SCREEN_W) {
+			for (; y < stop; y++, d += PX_W) {
 				if (y > y0 && y < y1 - 1) { *d = c; continue; }
 				int k = y == y0 ? (65536 - (top & 65535)) >> 11 : end & 65535 ? (end & 65535) >> 11 : 32;
 				uint32_t n = MIX(SPREAD(*d), m, (uint32_t)k); *d = JOIN(n);
@@ -292,12 +295,12 @@ static void side(const box_t *b, const tex_t *tex, float x0, float z0, float x1,
 				int n = (y1 - 1 < stop ? y1 - 1 : stop) - y, m = (limit - 1 - v) / step + 1;
 				if (m < n) n = m;
 				if (n > 0) y += n;
-				if (fine && fx) for (; n > 0; n--, d += SCREEN_W, v += step) {
+				if (fine && fx) for (; n > 0; n--, d += PX_W, v += step) {
 					int iy = v >> 16; uint32_t fy = v >> 11 & 31;
 					uint32_t a = MIX(SPREAD(p[iy]), SPREAD(p[iy + 1]), fy), c = MIX(SPREAD(q[iy]), SPREAD(q[iy + 1]), fy);
 					a = MIX(a, c, (uint32_t)fx) * light >> 5 & MASK;
 					*d = JOIN(a);
-				} else for (; n > 0; n--, d += SCREEN_W, v += step) {
+				} else for (; n > 0; n--, d += PX_W, v += step) {
 					int iy = v >> 16; uint32_t fy = v >> 11 & 31;
 					uint32_t a = MIX(SPREAD(p[iy]), SPREAD(p[iy + 1]), fy) * light >> 5 & MASK;
 					*d = JOIN(a);
@@ -317,7 +320,7 @@ static void side(const box_t *b, const tex_t *tex, float x0, float z0, float x1,
 			if (y == y1 - 1 && (end & 65535)) k = k * (end & 65535) >> 16;
 			if (k < 32) m = MIX(SPREAD(*d), m, (uint32_t)k);
 			*d = JOIN(m);
-			y++; d += SCREEN_W; v += step;
+			y++; d += PX_W; v += step;
 		}
 		if (shine) {	/* a slanted band of light */
 			float at = (b->shine * 2.2f - 0.6f - t) * 2 * half * 1.3f + mid - half;
@@ -325,8 +328,8 @@ static void side(const box_t *b, const tex_t *tex, float x0, float z0, float x1,
 			for (int j = -r; j <= r; j++) {
 				int k = 11 - 11 * abs(j) / (r + 1);
 				y = (int)at + j;
-				if (y <= y0 || y >= y1 - 1 || y < 0 || y >= SCREEN_H) continue;
-				uint16_t *e = pixels + y * SCREEN_W + col;
+				if (y <= y0 || y >= y1 - 1 || y < 0 || y >= PX_H) continue;
+				uint16_t *e = pixels + y * PX_W + col;
 				uint32_t m = MIX(SPREAD(*e), SPREAD(0xffff), (uint32_t)k); *e = JOIN(m);
 			}
 		}
@@ -334,10 +337,10 @@ static void side(const box_t *b, const tex_t *tex, float x0, float z0, float x1,
 			int w = limit - step / 2;
 			for (int j = 0; j < MIRROR; j++, w -= step) {
 				y = y1 + j;
-				if (y >= SCREEN_H || y < 0) break;
+				if (y >= PX_H || y < 0) break;
 				uint32_t m = tex ? SPREAD(p[(w < 0 ? 0 : w) >> 16]) : plain, k = b->reflect * (MIRROR - j) / MIRROR;
 				m = m * light >> 5 & MASK;
-				uint16_t *e = pixels + y * SCREEN_W + col;
+				uint16_t *e = pixels + y * PX_W + col;
 				/* the last bits of k alternate, otherwise the few steps show */
 				if ((uint32_t)(j ^ col) & 1 && k) k--;
 				m = MIX(SPREAD(*e), m, k); *e = JOIN(m);
@@ -346,8 +349,10 @@ static void side(const box_t *b, const tex_t *tex, float x0, float z0, float x1,
 	}
 }
 
-void gfx_box(const box_t *b)
+void gfx_box(const box_t *units)
 {
+	box_t px = *units; const box_t *b = &px;
+	px.x *= U; px.bottom *= U;	/* the pictures are made for the screen already */
 	if (!b->front || b->scale <= 0.02f) return;
 	float w = b->front->w * b->scale * 0.5f, h = b->front->h * b->scale, d = DEPTH * b->scale * 0.5f;
 	float c = cosf(b->turn), s = sinf(b->turn);

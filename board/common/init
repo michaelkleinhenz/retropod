@@ -1,5 +1,6 @@
 #!/bin/sh
-# RetroPod startup. Everything runs from RAM; the card holds the games.
+# RetroPod startup, the same on all devices; /etc/retropod/board says which one this is.
+# Everything runs from RAM; the card holds the games.
 export PATH=/bin:/sbin HOME=/
 /bin/busybox --install -s /bin
 mount -t proc proc /proc
@@ -9,13 +10,15 @@ mount -t debugfs none /sys/kernel/debug
 mount -t configfs none /sys/kernel/config
 LOG=/tmp/retropod.log
 GAMES=/games
+DEVICE= CARD2= REPORT=
+. /etc/retropod/board
 # Shown by the startup picture, and in the log
 say() { echo "$*" >>$LOG; echo "$*" >/tmp/retropod.status; }
 
 # Select held at startup: the hardware tests. Otherwise the startup picture, at once:
 # it runs while everything below gets ready, then turns into the shelf.
 TEST=; UI=
-if fbtest --select-held; then TEST=1; else retropod --boot $GAMES >/dev/null 2>>$LOG & UI=$!; fi
+if [ -x /bin/fbtest ] && fbtest --select-held; then TEST=1; else retropod --boot $GAMES >/dev/null 2>>$LOG & UI=$!; fi
 
 # Service shell over USB-C: screen /dev/ttyACM0. The shelf can show the card as a drive instead
 usbdrive shell 2>>$LOG
@@ -32,15 +35,17 @@ CARD=/dev/mmcblk0 P=/dev/mmcblk0p
 [ -b $CARD ] || { CARD=/dev/vda P=/dev/vda; }
 i=0
 while [ ! -b ${P}1 ] && [ $i -lt 20 ]; do usleep 100000; i=$((i + 1)); done
-OPT=utf8,flush,noatime,iocharset=iso8859-1
-echo "CARD=$CARD P=$P OPT=$OPT" >/tmp/card
+# G, FS, OPT: where the games are
+G=${P}2 FS=vfat OPT=utf8,flush,noatime,iocharset=iso8859-1
+note_card() { echo "CARD=$CARD P=$P G=$G FS=$FS OPT=$OPT" >/tmp/card; }
+note_card
 
 if [ -n "$TEST" ]; then
 	(sleep 5; savelog) >/dev/null 2>&1 &
 	exec fbtest
 fi
 
-mount_games() { mount -t vfat -o $OPT ${P}2 $GAMES 2>>$LOG; }
+mount_games() { mount -t $FS -o $OPT $G $GAMES 2>>$LOG; }
 # Must run before anything is mounted: it may change the partition table
 gamespart $CARD >>$LOG 2>&1
 if [ $? = 2 ]; then
@@ -50,6 +55,20 @@ if [ $? = 2 ]; then
 fi
 # The system partition holds kernel and emulators
 mount -t vfat -o ro ${P}1 /system 2>>$LOG
+# A second card may have brought games of its own
+[ -b /dev/vdb ] && CARD2=/dev/vdb P2=/dev/vdb1 || P2=${CARD2}p1	# the former in the emulator
+if [ -n "$CARD2" ]; then
+	G1=$G i=0
+	while [ ! -b $CARD2 ] && [ $i -lt 5 ]; do usleep 100000; i=$((i + 1)); done
+	for G in $P2 $CARD2; do for FS in vfat exfat; do
+		[ -b $G ] && ! mountpoint -q $GAMES || continue
+		[ $FS = exfat ] && OPT=noatime,iocharset=utf8 || OPT=utf8,flush,noatime,iocharset=iso8859-1
+		mount_games || continue
+		[ -f $GAMES/games.yaml ] && { echo "games are on the second card, $G" >>$LOG; note_card; break 2; }
+		umount $GAMES
+	done; done
+	mountpoint -q $GAMES || { G=$G1 FS=vfat OPT=utf8,flush,noatime,iocharset=iso8859-1; }
+fi
 mountpoint -q $GAMES || mount_games || say "The GAMES partition cannot be read."
 
 # An update that was copied onto the GAMES drive, over USB or with a card reader. Restarts if it worked
@@ -57,9 +76,16 @@ update $GAMES
 M=$GAMES/.retropod/message.txt
 [ -f $M ] && mv $M /tmp/retropod.error
 
-{ cat /etc/retropod/version; uname -r; } >>$LOG
+{ echo "$DEVICE"; cat /etc/retropod/version; uname -r; } >>$LOG
+# What the kernel said last before it crashed, if it did
+mount -t pstore none /sys/fs/pstore 2>/dev/null
+for f in /sys/fs/pstore/dmesg*; do
+	[ -f "$f" ] && mkdir -p $GAMES/.retropod && cat "$f" >>$GAMES/.retropod/crash.txt && rm "$f"
+done
 dmesg | grep -iE "error|fail|warn" >>$LOG
 : >/tmp/retropod.ready
+# For the first start on a new device, when nobody knows yet what works. Delete the file for another one
+[ -n "$REPORT" ] && [ ! -f /system/report.txt ] && (sleep 20; savelog) >/dev/null 2>&1 &
 wait $UI
 while :; do
 	echo "ended with status $?" >>$LOG

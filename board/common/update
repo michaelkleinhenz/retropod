@@ -4,6 +4,7 @@
 # first, each file is then exchanged in one step, and the zip stays until the very end:
 # after an interruption the next start simply does it again.
 . /tmp/card
+. /etc/retropod/board
 GAMES=${1:-/games} SYS=/system NEW=/system/update.new LOG=/tmp/retropod.log
 say() { echo "$*" >>$LOG; echo "$*" >/tmp/retropod.status; }
 
@@ -35,9 +36,10 @@ FREE=$(df -k $SYS | tail -n 1 | awk '{print $4}')
 [ "$FREE" -gt "$NEED" ] || refuse "The update was not installed: there is not enough space on the SYSTEM partition."
 unzip -q -o "$ZIP" -d $NEW 2>>$LOG || refuse "The update was not installed: the file is damaged. Please copy it again."
 cd $NEW
-sha256sum -c -s SHA256SUMS && grep -q ' zImage$' SHA256SUMS && grep -q ' model-s.dtb$' SHA256SUMS && grep -q ' version.txt$' SHA256SUMS ||
+sha256sum -c -s SHA256SUMS && grep -q ' version.txt$' SHA256SUMS ||
 	refuse "The update was not installed: the file is damaged. Please copy it again."
-[ "$(sed -n 's/^board=//p' version.txt)" = trimui-model-s ] || refuse "The update was not installed: it is for another device."
+[ "$(sed -n 's/^board=//p' version.txt)" = $BOARD_NAME ] || refuse "The update was not installed: it is for another device."
+grep -q " $KERNEL\$" SHA256SUMS && grep -q " $DTB\$" SHA256SUMS || refuse "The update was not installed: the file is damaged. Please copy it again."
 VERSION=$(sed -n 's/^version=//p' version.txt)
 
 say "Installing RetroPod $VERSION. Please leave it switched on ..."
@@ -48,8 +50,8 @@ for f in cores/*; do mv -f "$f" $SYS/cores/; done
 [ -f "READ ME.txt" ] && mv -f "READ ME.txt" $SYS/
 sync
 # The kernel holds all the rest of RetroPod. The one before it stays, in case the new one does not start
-cmp -s zImage $SYS/zImage || cp $SYS/zImage $SYS/zImage.old; sync
-mv -f model-s.dtb zImage version.txt $SYS/ || { finish "exchange failed"; echo "The update could not be written. RetroPod tries again at the next start." >/tmp/retropod.error; exit 1; }
+cmp -s $KERNEL $SYS/$KERNEL || cp $SYS/$KERNEL $SYS/$KERNEL.old; sync
+mv -f $DTB $KERNEL version.txt $SYS/ || { finish "exchange failed"; echo "The update could not be written. RetroPod tries again at the next start." >/tmp/retropod.error; exit 1; }
 sync
 finish "updated to $VERSION"
 mkdir -p "$GAMES/.retropod"

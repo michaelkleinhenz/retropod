@@ -1,0 +1,147 @@
+# Applied on top of rocknix.config, which is known to run on this family of devices.
+# RetroPod has no modules, no network and no graphics processor, so most of it goes.
+# CONFIG_MODULES is not set
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_LOCALVERSION="-retropod"
+CONFIG_DEFAULT_HOSTNAME="retropod"
+CONFIG_BLK_DEV_INITRD=y
+# CONFIG_RD_BZIP2 is not set
+# CONFIG_RD_LZMA is not set
+# CONFIG_RD_XZ is not set
+# CONFIG_RD_LZO is not set
+# CONFIG_RD_ZSTD is not set
+CONFIG_RD_LZ4=y
+# CONFIG_SND_SOC_HDMI_CODEC stays: the display driver selects it
+# The programs and emulators are 32 bit: their fast parts are written in ARM assembler
+CONFIG_ARM64_4K_PAGES=y
+CONFIG_COMPAT=y
+CONFIG_KUSER_HELPERS=y
+CONFIG_ARMV8_DEPRECATED=y
+CONFIG_SWP_EMULATION=y
+CONFIG_CP15_BARRIER_EMULATION=y
+CONFIG_SETEND_EMULATION=y
+CONFIG_DEVMEM=y
+# CONFIG_STRICT_DEVMEM is not set
+CONFIG_DEBUG_FS=y
+# What the kernel says when it crashes survives in memory until the next start
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+# CONFIG_DEBUG_INFO_BTF is not set
+CONFIG_DEBUG_INFO_NONE=y
+# CONFIG_BPF_SYSCALL is not set
+# CONFIG_FTRACE is not set
+# CONFIG_KALLSYMS_ALL is not set
+# CONFIG_SECURITY is not set
+# CONFIG_AUDIT is not set
+# CONFIG_VIRTUALIZATION is not set
+# CONFIG_KVM is not set
+# CONFIG_SWAP is not set
+# CONFIG_HIBERNATION is not set
+# CONFIG_NET is not set
+# CONFIG_WIRELESS is not set
+# CONFIG_RFKILL is not set
+# CONFIG_BT is not set
+# CONFIG_NETDEVICES is not set
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_RC_CORE is not set
+# CONFIG_SCSI is not set
+# CONFIG_ATA is not set
+# CONFIG_MD is not set
+# CONFIG_MTD is not set
+# CONFIG_NVME_CORE is not set
+# CONFIG_BLK_DEV_NVME is not set
+# CONFIG_PCI is not set
+# CONFIG_HID is not set
+# CONFIG_HID_SUPPORT is not set
+# CONFIG_STAGING is not set
+# CONFIG_IIO_ST_ACCEL_3AXIS is not set
+# CONFIG_ACPI is not set
+# CONFIG_EFI is not set
+# CONFIG_NUMA is not set
+# CONFIG_XEN is not set
+CONFIG_NR_CPUS=4
+# Other systems on a chip
+# CONFIG_ARCH_MESON is not set
+# CONFIG_ARCH_ROCKCHIP is not set
+# CONFIG_ARCH_QCOM is not set
+# CONFIG_ARCH_BCM is not set
+# CONFIG_ARCH_TEGRA is not set
+CONFIG_ARCH_SUNXI=y
+# File systems: the card and nothing else
+# CONFIG_BTRFS_FS is not set
+# CONFIG_XFS_FS is not set
+# CONFIG_F2FS_FS is not set
+# CONFIG_NTFS3_FS is not set
+# CONFIG_NTFS_FS is not set
+# CONFIG_OVERLAY_FS is not set
+# CONFIG_SQUASHFS is not set
+# CONFIG_FUSE_FS is not set
+# CONFIG_ISO9660_FS is not set
+# CONFIG_UDF_FS is not set
+# CONFIG_EXT4_FS is not set
+CONFIG_VFAT_FS=y
+CONFIG_EXFAT_FS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
+# Display. The panel gets its start-up commands from a file that is built in
+CONFIG_DRM=y
+CONFIG_DRM_SUN4I=y
+CONFIG_DRM_PANEL_MIPI=y
+# CONFIG_DRM_PANFROST is not set
+# CONFIG_DRM_LIMA is not set
+# CONFIG_DRM_FBDEV_EMULATION is not set
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
+# CONFIG_LOGO is not set
+# CONFIG_FB is not set
+CONFIG_EXTRA_FIRMWARE="panels/anbernic,rg34xx-sp-v2-panel.panel"
+CONFIG_FW_LOADER=y
+# CONFIG_FW_LOADER_USER_HELPER is not set
+# CONFIG_FW_LOADER_COMPRESS is not set
+# Buttons, lid, power key, motor
+CONFIG_INPUT_EVDEV=y
+CONFIG_KEYBOARD_GPIO=y
+CONFIG_INPUT_AXP20X_PEK=y
+CONFIG_INPUT_PWM_VIBRA=y
+# CONFIG_INPUT_TOUCHSCREEN is not set
+# CONFIG_INPUT_TABLET is not set
+# CONFIG_INPUT_MOUSE is not set
+# CONFIG_JOYSTICK_XPAD is not set
+# Sound: the converter in the chip
+CONFIG_SND=y
+CONFIG_SND_SOC=y
+CONFIG_SND_SUN4I_CODEC=y
+# CONFIG_SND_USB is not set
+# CONFIG_SND_SUN4I_SPDIF is not set
+# CONFIG_SND_SOC_SUNXI_AHUB is not set
+# CONFIG_SND_SEQUENCER is not set
+# USB: a device, never a host
+CONFIG_USB=y
+CONFIG_USB_GADGET=y
+CONFIG_USB_MUSB_HDRC=y
+CONFIG_USB_MUSB_SUNXI=y
+CONFIG_CONFIGFS_FS=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_ACM=y
+CONFIG_USB_CONFIGFS_MASS_STORAGE=y
+# CONFIG_USB_CONFIGFS_F_FS is not set
+# CONFIG_USB_STORAGE is not set
+# CONFIG_USB_XHCI_HCD is not set
+# CONFIG_USB_SERIAL is not set
+# CONFIG_USB_ACM is not set
+# Full speed in a game, slow on the shelf
+CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
+# CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE is not set
+CONFIG_SUSPEND=y
+CONFIG_ARM_PSCI_FW=y
+CONFIG_LEDS_GPIO=y
+# The same kernel also starts in an emulated computer (qemu-system-aarch64 -M virt), for tests
+CONFIG_VIRTIO_MENU=y
+CONFIG_VIRTIO_MMIO=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_VIRTIO_INPUT=y
+CONFIG_DRM_VIRTIO_GPU=y
+CONFIG_SERIAL_AMBA_PL011=y
+CONFIG_SERIAL_AMBA_PL011_CONSOLE=y

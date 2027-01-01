@@ -138,6 +138,14 @@ void resume_write(void)
 	pthread_mutex_unlock(&lock);
 }
 
+void resume_wait(void)
+{
+	if (!thread) return;
+	pthread_mutex_lock(&lock);
+	while (full) pthread_cond_wait(&done, &lock);
+	pthread_mutex_unlock(&lock);
+}
+
 void resume_end(void)
 {
 	if (!thread) return;

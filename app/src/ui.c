@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include "gfx.h"
 #include "audio.h"
+#include "power.h"
 #ifndef HOST
 #include <linux/fb.h>
 #include <linux/input.h>
@@ -47,29 +48,50 @@ bool run_aside(void *(*work)(void *), void *arg)
 }
 
 /* ---------------------------------------------------------------- display */
+#if defined(HOST) || !defined(WITH_KMS)
 int display_stride;
+void display_refresh(int millihertz);
+#endif
 unsigned held, pressed;
-static const int face_codes[4] = { 29, 56, 57, 42 }, face_buttons[4] = { B_A, B_B, B_X, B_Y };
+static const int face_codes[4] = { 29, 56, 57, 42 }	/* KEY_LEFTCTRL, KEY_LEFTALT, KEY_SPACE, KEY_LEFTSHIFT */, face_buttons[4] = { B_A, B_B, B_X, B_Y };
 
-static const char *sys_backlight = "/sys/class/backlight/backlight/brightness";
-static const char *sys_refresh = "/sys/module/trimuifb/parameters/refresh";
 
 static void sys_write(const char *path, int v)
 {
 	FILE *f = fopen(path, "w");
 	if (f) { fprintf(f, "%d", v); fclose(f); }
 }
-void display_refresh(int millihertz) { sys_write(sys_refresh, millihertz); }
-void display_brightness(int level) { sys_write(sys_backlight, level); }
+#define BACKLIGHT "/sys/class/backlight/backlight/"
+#ifdef WITH_KEYS
+void display_brightness(int level)
+{
+	static int most;
+	if (!most) {
+		FILE *f = fopen(BACKLIGHT "max_brightness", "r");
+		if (!f || fscanf(f, "%d", &most) != 1 || most < 10) most = 10;
+		if (f) fclose(f);
+	}
+	/* The kernel has taken care of the eye already: equal steps look equal */
+	sys_write(BACKLIGHT "brightness", level ? most * (level * 9 + 10) / 100 : 0);
+}
+#else
+void display_brightness(int level) { sys_write(BACKLIGHT "brightness", level); }
+#endif
+#if defined(HOST) || !defined(WITH_KMS)
+void display_refresh(int millihertz) { sys_write("/sys/module/trimuifb/parameters/refresh", millihertz); }
+double display_hz(void) { return 0; }
+void display_settle(void) {}
+void display_restore(void) {}
+#endif
 
 #ifdef HOST
 /*
  * Development build: draws to memory. RETROPOD_SCRIPT holds actions, one per
  * frame: button names, "wait:N" frames, "shot:FILE.ppm", "quit".
  */
-static uint16_t host_px[SCREEN_W * SCREEN_H];
+static uint16_t host_px[PX_W * PX_H];
 static char *script; static int script_wait;
-bool display_open(void) { display_stride = SCREEN_W; return true; }
+bool display_open(void) { display_stride = PX_W; return true; }
 uint16_t *display_back(void) { return host_px; }
 void display_flip(bool wait)
 {
@@ -84,14 +106,14 @@ void display_flip(bool wait)
 		last = t;
 	}
 	if (name && !film) film = fopen(name, "ab");
-	if (film) { fwrite(host_px, 2, SCREEN_W * SCREEN_H, film); fflush(film); }
+	if (film) { fwrite(host_px, 2, PX_W * PX_H, film); fflush(film); }
 }
 void input_open(void) { char *s = getenv("RETROPOD_SCRIPT"); script = s ? strdup(s) : 0; }
 static void host_shot(const char *path)
 {
 	FILE *f = fopen(path, "wb");
-	fprintf(f, "P6 %d %d 255\n", SCREEN_W, SCREEN_H);
-	for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+	fprintf(f, "P6 %d %d 255\n", PX_W, PX_H);
+	for (int i = 0; i < PX_W * PX_H; i++) {
 		int p = host_px[i], r = p >> 11, g = p >> 5 & 63, b = p & 31;
 		fputc(r << 3 | r >> 2, f); fputc(g << 2 | g >> 4, f); fputc(b << 3 | b >> 2, f);
 	}
@@ -118,8 +140,10 @@ void input_poll(void)
 	setenv("RETROPOD_SCRIPT", script, 1);
 }
 int input_face(void) { input_poll(); for (int i = 0; i < 4; i++) if (pressed & BTN(face_buttons[i])) return face_codes[i]; return 0; }
+void input_drain(void) {}
 bool input_idle(int ms) { (void)ms; host_frames++; input_poll(); return !pressed; }
 #else
+#ifndef WITH_KMS
 static int fb = -1, buffers, cur, fb_h;
 static uint16_t *fb_mem;
 static struct fb_var_screeninfo var;
@@ -131,7 +155,7 @@ bool display_open(void)
 
 	fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
 	if (fb < 0 || ioctl(fb, FBIOGET_VSCREENINFO, &var) || ioctl(fb, FBIOGET_FSCREENINFO, &fix)) return false;
-	if (var.bits_per_pixel != 16 || var.xres < SCREEN_W || var.yres < SCREEN_H) return false;
+	if (var.bits_per_pixel != 16 || var.xres < PX_W || var.yres < PX_H) return false;
 	fb_mem = mmap(0, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
 	if (fb_mem == MAP_FAILED) return false;
 	display_stride = fix.line_length / 2;
@@ -157,28 +181,54 @@ void display_flip(bool wait)
 	}
 	if (wait) ioctl(fb, FBIO_WAITFORVSYNC, &arg);
 }
+#endif
 
 /* ---------------------------------------------------------------- buttons */
-static int kbd = -1;
+#ifdef WITH_KEYS
+#define DEVICES 12	/* buttons, volume, power key and lid are devices of their own */
+#else
+#define DEVICES 4
+#endif
+static int kbd[DEVICES]; static bool buttons_there;
 static double repeat_at;
 static int repeats;
 #define DIRECTIONS (BTN(B_UP) | BTN(B_DOWN) | BTN(B_LEFT) | BTN(B_RIGHT) | BTN(B_L) | BTN(B_R))
+#define HAS(bits, k) ((bits)[(k) / 8] >> ((k) % 8) & 1)
 
 /* The startup picture begins so early that the buttons may not be there yet: input_poll() tries again */
 void input_open(void)
 {
 	char path[32]; unsigned char keys[KEY_MAX / 8 + 1];
-	for (int i = 0; i < 4 && kbd < 0; i++) {
+	static bool begun;
+	if (!begun) { memset(kbd, -1, sizeof(kbd)); begun = true; }
+	for (int i = 0; i < DEVICES; i++) {
+		if (kbd[i] >= 0) continue;
 		snprintf(path, sizeof(path), "/dev/input/event%d", i);
-		kbd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		kbd[i] = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+		if (kbd[i] < 0) continue;
 		memset(keys, 0, sizeof(keys));
-		if (kbd >= 0 && (ioctl(kbd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 || !(keys[KEY_SPACE / 8] >> (KEY_SPACE % 8) & 1))) { close(kbd); kbd = -1; }
+		ioctl(kbd[i], EVIOCGBIT(EV_KEY, sizeof(keys)), keys);
+		bool is = HAS(keys, KEY_SPACE) || HAS(keys, BTN_SOUTH);
+		if (is) buttons_there = true;
+#ifdef WITH_KEYS
+		unsigned char ff[FF_MAX / 8 + 1] = { 0 };
+		if (ioctl(kbd[i], EVIOCGBIT(EV_FF, sizeof(ff)), ff) >= 0 && HAS(ff, FF_RUMBLE)) power_motor(kbd[i]);
+#else
+		if (!is) { close(kbd[i]); kbd[i] = -1; }
+#endif
 	}
 }
 
 static int button(int code)
 {
 	static const struct { int code, btn; } map[] = {
+#ifdef PRINTED_BUTTONS
+		/* By what is printed on them. Where the letters are is a matter of the device. */
+		{ BTN_EAST, B_A }, { BTN_SOUTH, B_B }, { BTN_NORTH, B_X }, { BTN_WEST, B_Y },
+		{ BTN_DPAD_UP, B_UP }, { BTN_DPAD_DOWN, B_DOWN }, { BTN_DPAD_LEFT, B_LEFT }, { BTN_DPAD_RIGHT, B_RIGHT },
+		{ BTN_TL, B_L }, { BTN_TL2, B_L }, { BTN_TR, B_R }, { BTN_TR2, B_R },
+		{ BTN_SELECT, B_SELECT }, { BTN_START, B_START }, { BTN_MODE, B_MENU },
+#endif
 		{ KEY_TAB, B_L }, { KEY_BACKSPACE, B_R }, { KEY_RIGHTCTRL, B_SELECT }, { KEY_ENTER, B_START },
 		{ KEY_ESC, B_MENU }, { KEY_UP, B_UP }, { KEY_DOWN, B_DOWN }, { KEY_LEFT, B_LEFT }, { KEY_RIGHT, B_RIGHT },
 	};
@@ -195,25 +245,44 @@ void input_poll(void)
 	struct input_event ev;
 	static double tried;
 	pressed = 0; face_down = 0;
-	if (kbd < 0 && now() - tried > 0.2) { tried = now(); input_open(); }
-	while (kbd >= 0 && read(kbd, &ev, sizeof(ev)) == sizeof(ev)) {
+	if ((!buttons_there || DEVICES > 4) && now() - tried > (buttons_there ? 5 : 0.2)) { tried = now(); input_open(); }
+	for (int d = 0; d < DEVICES; d++) while (kbd[d] >= 0 && read(kbd[d], &ev, sizeof(ev)) == sizeof(ev)) {
+#ifdef WITH_KEYS
+		if (power_event(ev.type, ev.code, ev.value)) continue;
+#endif
 		int b = ev.type == EV_KEY && ev.value != 2 ? button(ev.code) : -1;
 		if (b < 0) continue;
 		for (int i = 0; ev.value && i < 4; i++) if (ev.code == face_codes[i]) face_down = ev.code;
 		if (ev.value) { held |= BTN(b); pressed |= BTN(b); repeat_at = now() + 0.35; repeats = 0; }
 		else held &= ~BTN(b);
 	}
+#ifdef WITH_KEYS
+	if (power_check()) { held = pressed = 0; return; }	/* has slept */
+#endif
 	if (!pressed && (held & DIRECTIONS) && now() >= repeat_at) {
 		pressed = held & DIRECTIONS;
 		repeat_at = now() + (++repeats > 14 ? 0.05 : 0.09);	/* long lists: faster after a while */
 	}
 }
 
+/* After sleeping: only the lid and the power key still count */
+void input_drain(void)
+{
+	struct input_event ev;
+	for (int d = 0; d < DEVICES; d++) while (kbd[d] >= 0 && read(kbd[d], &ev, sizeof(ev)) == sizeof(ev)) {
+#ifdef WITH_KEYS
+		power_event(ev.type, ev.code, ev.value);
+#endif
+	}
+	held = pressed = 0;
+}
+
 bool input_idle(int ms)
 {
-	struct pollfd p = { .fd = kbd, .events = POLLIN };
+	struct pollfd p[DEVICES];
+	for (int i = 0; i < DEVICES; i++) { p[i].fd = kbd[i]; p[i].events = POLLIN; }	/* poll() leaves out those below 0 */
 	if (held & DIRECTIONS && ms > 30) ms = 30;	/* keep repeating */
-	poll(&p, 1, ms);
+	poll(p, DEVICES, ms);
 	input_poll();
 	return !pressed;
 }
@@ -228,7 +297,7 @@ static inline uint16_t mix(uint16_t a, uint16_t b, int t)	/* t 0..256 of b */
 	return x | x >> 16;
 }
 
-void shade(canvas_t *c, int x, int y, int w, int h, uint16_t color, int alpha)
+void shade_px(canvas_t *c, int x, int y, int w, int h, uint16_t color, int alpha)
 {
 	if (alpha < 8) return;
 	if (x < 0) { w += x; x = 0; }
@@ -241,6 +310,7 @@ void shade(canvas_t *c, int x, int y, int w, int h, uint16_t color, int alpha)
 		else if (w > 0) gfx_span(p, w, color, alpha >> 3);
 	}
 }
+void shade(canvas_t *c, int x, int y, int w, int h, uint16_t color, int alpha) { shade_px(c, x * U, y * U, w * U, h * U, color, alpha); }
 void fill(canvas_t *c, int x, int y, int w, int h, uint16_t color) { shade(c, x, y, w, h, color, 256); }
 
 extern const unsigned char font_text[], font_bold[], font_title[];
@@ -270,7 +340,7 @@ static glyph_t *glyph(int font, int size, int cp)
 		stbtt_InitFont(&fonts[2], font_title, 0);
 	}
 	stbtt_fontinfo *f = &fonts[font];
-	float sc = stbtt_ScaleForMappingEmToPixels(f, size);
+	float sc = stbtt_ScaleForMappingEmToPixels(f, size * U);
 	int adv, lsb, i = stbtt_FindGlyphIndex(f, cp);
 	if (!i) i = stbtt_FindGlyphIndex(f, '?');
 	g = calloc(1, sizeof(*g));
@@ -283,17 +353,20 @@ static glyph_t *glyph(int font, int size, int cp)
 	return g;
 }
 
+/* Advances are 1/16 pixel; results are units, rounded up */
+#define UNITS(x) (((x) + 16 * U - 1) / (16 * U))
 static int width_n(int font, int size, const char *s, const char *end)
 {
 	int x = 0;
 	while (*s && s < end) x += glyph(font, size, utf8(&s))->adv;
-	return (x + 15) >> 4;
+	return UNITS(x);
 }
 int text_width(int font, int size, const char *s) { return width_n(font, size, s, s + strlen(s)); }
 
 static int text_n(canvas_t *c, int font, int size, int x, int y, uint16_t color, const char *s, const char *end)
 {
-	int fx = x << 4;
+	int fx = x * U * 16;
+	y *= U;
 	while (*s && s < end) {
 		glyph_t *g = glyph(font, size, utf8(&s));
 		int gx = ((fx + 8) >> 4) + g->ox, gy = y + g->oy;
@@ -310,7 +383,7 @@ static int text_n(canvas_t *c, int font, int size, int x, int y, uint16_t color,
 		}
 		fx += g->adv;
 	}
-	return (fx + 15) >> 4;
+	return UNITS(fx);
 }
 int text(canvas_t *c, int font, int size, int x, int y, uint16_t color, const char *s)
 {
@@ -401,7 +474,10 @@ static char settings_path[512];
 
 /* What a game can have of its own */
 static const struct { const char *name; int *value, lo, hi; } own[] = {
-	{ "scaling", &settings.scaling, 0, SCALE_COUNT - 1 }, { "smooth", &settings.smooth, 0, 1 }, { "volume", &settings.volume, 0, 10 },
+	{ "scaling", &settings.scaling, 0, SCALE_COUNT - 1 }, { "smooth", &settings.smooth, 0, 1 },
+#ifndef WITH_KEYS	/* with keys for it, there is one volume for all: what was turned down stays down */
+	{ "volume", &settings.volume, 0, 10 },
+#endif
 	{ "brightness", &settings.brightness, 1, 10 }, { "speed", &settings.speed, 0, 1 },
 };
 enum { OWN = sizeof(own) / sizeof(own[0]) };
@@ -467,17 +543,52 @@ static void game_settings_save(void)
 void settings_save(void)
 {
 	char b[200];
+	settings_flush();
 	if (*game_path) { game_settings_save(); return; }
 	int n = snprintf(b, sizeof(b), "scaling=%d\nsmooth=%d\nvolume=%d\nbrightness=%d\nfilter=%d\n",
 			 settings.scaling, settings.smooth, settings.volume, settings.brightness, settings.filter);
 	if (settings.face_known) n += snprintf(b + n, sizeof(b) - n, "buttons=%d,%d,%d,%d\n", settings.face[0], settings.face[1], settings.face[2], settings.face[3]);
 	write_file(settings_path, b, n);
 }
+
+/* ---- one value of the shelf's settings, while a game has its own in `settings` */
+static volatile bool storing;
+static char store_line[60]; static size_t store_name;
+static void *store(void *arg)
+{
+	char b[400], *d = read_file(settings_path, 0);
+	size_t n = 0;
+	for (const char *p = d, *e; p && *p; p = e) {	/* all lines but the old one */
+		e = strchr(p, '\n'); e = e ? e + 1 : p + strlen(p);
+		if (strncmp(p, store_line, store_name) && n + (e - p) < sizeof(b) - sizeof(store_line)) { memcpy(b + n, p, e - p); n += e - p; }
+	}
+	n += snprintf(b + n, sizeof(b) - n, "%s", store_line);
+	write_file(settings_path, b, n);
+	free(d);
+	storing = false;
+	return arg;
+}
+void settings_store(const char *name, int value)
+{
+	settings_flush();
+	store_name = strlen(name) + 1;
+	snprintf(store_line, sizeof(store_line), "%s=%d\n", name, value);
+	storing = true;
+	if (!run_aside(store, 0)) store(0);
+}
+void settings_flush(void) { while (storing) usleep(5000); }
+
 void settings_apply(void)
 {
 	display_brightness(settings.brightness);
 	audio_volume(settings.volume);
 	if (*game_path) cpu_fast(settings.speed);
 }
+#define CPUFREQ "/sys/devices/system/cpu/cpufreq/"
+#ifdef BOARD_RG_SP
+/* 1200 MHz are plenty and save the battery; fast is all that the chip can do, 1416 MHz or more */
+void cpu_fast(bool on) { sys_write(CPUFREQ "policy0/scaling_max_freq", on ? 1512000 : 1200000); }
+#else
 /* 864 instead of 720 MHz. The kernel does not go there unless it is told that it may. */
-void cpu_fast(bool on) { sys_write("/sys/devices/system/cpu/cpufreq/boost", on); }
+void cpu_fast(bool on) { sys_write(CPUFREQ "boost", on); }
+#endif

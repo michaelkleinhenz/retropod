@@ -2,7 +2,7 @@
  * gamespart DISK: gives the GAMES partition the whole rest of the card.
  *
  * The SD image carries a small FAT32 file system whose allocation tables are
- * already large enough for 32 GB. Growing it only takes new sizes in the
+ * already large enough for 32 GB or more. Growing it only takes new sizes in the
  * partition table and boot sector: no file is touched and it takes no time.
  * Only file systems marked "RETROPOD" by scripts/mkgames.py are changed.
  *

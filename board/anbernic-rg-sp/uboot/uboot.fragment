@@ -1,0 +1,14 @@
+# Applied on top of ROCKNIX's anbernic_rg35xx_h700_lpddr3_defconfig: memory, power and a bootloader
+# that stays off when only the charger switched the device on.
+# CONFIG_ENV_IS_IN_FAT is not set
+# CONFIG_ENV_IS_IN_MMC is not set
+# CONFIG_ENV_IS_IN_EXT4 is not set
+CONFIG_ENV_IS_NOWHERE=y
+CONFIG_BOOTDELAY=0
+CONFIG_USE_BOOTCOMMAND=y
+# Kernel and device tree from the first partition of the card. Without a new kernel, the one before.
+CONFIG_BOOTCOMMAND="setenv bootargs console=ttyS0,115200 quiet loglevel=4 panic=10; load mmc 0:1 ${fdt_addr_r} rg-sp.dtb; load mmc 0:1 ${kernel_addr_r} Image || load mmc 0:1 ${kernel_addr_r} Image.old; booti ${kernel_addr_r} - ${fdt_addr_r}"
+# CONFIG_VIDEO is not set
+# CONFIG_USB_GADGET is not set
+# CONFIG_USB_EHCI_HCD is not set
+# CONFIG_USB_OHCI_HCD is not set

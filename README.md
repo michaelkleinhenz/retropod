@@ -1,13 +1,20 @@
 # RetroPod
 
-Custom firmware for the TrimUI Model S (PowKiddy A66) that puts the games first:
-one shelf with all your games, whatever console they came from.
+Custom firmware for small handhelds that puts the games first: one shelf with all your
+games, whatever console they came from.
+
+| Device | State |
+|---|---|
+| **TrimUI Model S** (PowKiddy A66) | Runs |
+| **Anbernic RG SP** | Complete, but so far only tried in an emulated computer. Read [docs/rg-sp.md](docs/rg-sp.md) first |
+
+The text below is about both, and the numbers in it about the TrimUI. `docs/rg-sp.md` says what is different on the RG SP.
 
 ![Startup, shelf, details and showcase](docs/shelf.png)
 
 *The games in the picture are invented, see `tests/gallery.py`.*
 
-- Own system: mainline U-Boot and Linux 6.18, no stock binaries
+- Own system: U-Boot and Linux from their own sources, no stock programs
 - Runs entirely from the SD card. The internal flash driver is left out, so stock
   stays untouched: remove the card to get it back
 - Plays GBA, Game Boy (Color), NES, SNES, Genesis / Mega Drive, Master System, Game Gear,
@@ -24,8 +31,8 @@ one shelf with all your games, whatever console they came from.
 
 ## Buttons
 
-A is the lower button, B the right, X the left, Y the upper one, in the menus and in every game.
-RetroPod asks for the four once, on its first start; "Set up buttons" in the settings asks again.
+On the TrimUI A is the lower button, B the right, X the left, Y the upper one, in the menus and in every game.
+RetroPod asks for the four once, on its first start; "Set up buttons" in the settings asks again. On the RG SP the letters are those on the buttons.
 
 | | A | B | X | Y | L | R |
 |---|---|---|---|---|---|---|
@@ -55,7 +62,7 @@ The settings of the shelf count for every game that has none of its own. A game'
 | `GAMES` | Yours: `games.yaml`, `roms`, `art`, `saves`, `bios` |
 
 Both are FAT32 and open on any computer. `GAMES` is there right after flashing, with
-about 250 MB, and grows to the whole card (up to 32 GB) when the device first starts.
+about 250 MB, and grows to the whole card (up to 32 GB, on the RG SP 128 GB) when the device first starts.
 
 ## Over USB
 
@@ -68,7 +75,7 @@ about 250 MB, and grows to the whole card (up to 32 GB) when the device first st
 **To update RetroPod**, copy `retropod-update.zip` onto `GAMES` and eject it. RetroPod checks the file,
 installs it and restarts. This also works with a card reader; the update then happens at the
 next start. The kernel from before stays on `SYSTEM` as `zImage.old`: should a new version not start,
-rename it to `zImage` in a card reader. U-Boot is not part of an update.
+rename it to `zImage` in a card reader (on the RG SP it is called `Image`). U-Boot is not part of an update.
 
 ## Games
 
@@ -79,14 +86,14 @@ Games are described in `games.yaml`; see `demo/card/README.txt`. `type` is one o
 | `GBA` | .gba | [gpSP](https://github.com/libretro/gpsp) |
 | `GB`, `GBC` | .gb, .gbc | [Gambatte](https://github.com/libretro/gambatte-libretro) |
 | `NES` | .nes | [FCEUmm](https://github.com/libretro/libretro-fceumm) |
-| `SNES` | .sfc, .smc | [Snes9x 2005](https://github.com/libretro/snes9x2005) |
+| `SNES` | .sfc, .smc | [Snes9x 2005](https://github.com/libretro/snes9x2005), on the RG SP [Snes9x](https://github.com/libretro/snes9x) |
 | `SNES-LIGHT` | .sfc, .smc | [Snes9x 2002](https://github.com/libretro/snes9x2002), for games that stutter |
 | `GENESIS`, `SMS`, `GG` | .md, .sms, .gg | [PicoDrive](https://github.com/libretro/picodrive) |
 | `TG16` | .pce | [Beetle PCE Fast](https://github.com/libretro/beetle-pce-fast-libretro) |
 | `NEOGEO` | .zip | `cores/neogeo`, built on [GnGeo](https://github.com/dciabrin/gngeo) |
 | `PICO8` | .p8.png, .p8 | `cores/pico8`, built on [FAKE-08](https://github.com/jtothebell/fake-08) |
 
-SNES games with an additional processor in the cartridge (such as Super FX) may be too slow.
+SNES games with an additional processor in the cartridge (such as Super FX) may be too slow on the TrimUI.
 
 ```yaml
 games:
@@ -147,7 +154,8 @@ fine for your own card, not for sharing cards or images that contain it.
 Emulators are [libretro](https://www.libretro.com) cores. `type` in `games.yaml`
 selects one through `systems.yaml`. No firmware change is needed:
 
-1. Build the core for ARMv5TE, soft float (`-march=armv5te -mfloat-abi=soft`).
+1. Build the core for ARMv5TE, soft float (`-march=armv5te -mfloat-abi=soft`) for the TrimUI,
+   for 32-bit ARMv7 with NEON and hard float for the RG SP.
 2. Put it into `cores/` on the `GAMES` partition.
 3. Describe it in `systems.yaml` next to `games.yaml`:
 
@@ -167,13 +175,16 @@ Built-in ones are in `app/systems.yaml`. Menu, save states and scaling come with
 | Folder | Content |
 |---|---|
 | `app/` | Startup picture, shelf, player with in-game menu |
-| `board/trimui-model-s/` | Device tree, display driver, kernel and U-Boot settings, startup |
+| `board/common/` | Startup, update, USB drive: the same on all devices |
+| `board/trimui-model-s/` | Device tree, display driver, kernel and U-Boot settings |
+| `board/anbernic-rg-sp/` | The same for the RG SP, with patches from ROCKNIX |
 | `cores/neogeo/` | The Neo Geo emulator: GnGeo's machine as a libretro core that reads games from the card |
 | `cores/gpsp/` | A change to the GBA emulator: more room for translated code when the game leaves enough memory |
 | `cores/pico8/` | The PICO-8 player: FAKE-08 with sound in whole numbers, for a processor without floating point |
 | `demo/card/` | The files a new card starts with. It has no games |
 | `demo/starfall/` | A small GBA test game. It is not part of the image |
-| `docs/hardware.md` | Everything known about the hardware |
+| `docs/hardware.md` | Everything known about the hardware of the TrimUI |
+| `docs/rg-sp.md` | The Anbernic RG SP: first start, what to check, hardware |
 | `probe/` | Tool that reads the hardware setup from a stock device |
 | `scripts/build.sh` | Builds the SD image |
 | `tests/` | Script tests, small test games and a speed test for the cores |
@@ -191,10 +202,18 @@ device-tree-compiler mtools dosfstools fdisk g++-arm-linux-gnueabi zip unzip`. U
 
     scripts/build.sh FOLDER
 
+For the RG SP use another folder with the same programs, `snes9x` in addition, and instead of the first
+two: `linux-7.3.5`, `u-boot-2026.01`, `trusted-firmware-a-2.12.0` and a clone of
+[h700-suspend-stub](https://github.com/MagnominusGit/h700-suspend-stub) at 712653d. It needs the
+compilers `g++-arm-linux-gnueabihf` and `gcc-aarch64-linux-gnu`, and `python3-pyelftools`.
+
+    scripts/build.sh FOLDER anbernic-rg-sp
+
 The results are `FOLDER/out/retropod.img` for a new card and `FOLDER/out/retropod-update.zip` for one
 that has RetroPod already. Commit first: the version is the date and number of the last commit.
 
-`make -C app HOST=1 ...` builds launcher and player for the development machine.
+`make -C app HOST=1 ...` builds launcher and player for the development machine, with `BOARD=rg-sp` at the
+size of that device.
 
 ## When a game stutters
 
@@ -225,12 +244,15 @@ overwritten in turn, so one of them is always complete. Quitting a game in its m
 
 ## Licences
 
+The RG SP would not run without the work of [ROCKNIX](https://github.com/ROCKNIX/distribution): its patches
+for Linux, U-Boot and Trusted Firmware are in `board/anbernic-rg-sp`, with the names of their authors.
+
 RetroPod is GPL-2.0-or-later. It uses gpSP, Beetle PCE Fast, Gambatte, FCEUmm and BusyBox (GPL-2.0), Linux and U-Boot
 (GPL-2.0), tinyalsa (BSD), libyaml (MIT), stb (public domain), glibc (LGPL-2.1), FAKE-08 and z8lua (MIT) and
 the font Barlow Semi Condensed (OFL, see `app/fonts/OFL.txt`). The USB FIFO patch comes
 from [f1c200s-framework](https://github.com/wdalmut/f1c200s-framework) (GPL-2.0-or-later),
 the two that keep USB packets from getting lost from Elvira Khabirova; both are part of newer kernels.
 
-**Not everything is GPL.** The licences of PicoDrive, both Snes9x versions and parts of the Neo Geo
+**Not everything is GPL.** The licences of PicoDrive, all Snes9x versions and parts of the Neo Geo
 emulator (GnGeo's sound chip from MAME, DrZ80) forbid selling them or using them in a commercial
 product. That applies to every card image that contains them.

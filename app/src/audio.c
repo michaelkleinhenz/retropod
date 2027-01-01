@@ -1,5 +1,6 @@
 /* Sound output with a small rate correction that keeps the buffer half full. GPL-2.0-or-later */
 #include "audio.h"
+#include "board.h"
 #ifdef HOST
 bool audio_open(double r) { (void)r; return false; }
 void audio_close(void) {}
@@ -9,6 +10,7 @@ int audio_fill(void) { return -1; }
 void audio_pause(void) {}
 int audio_gaps(void) { return 0; }
 void audio_wake(void) {}
+void audio_follow(double r) { (void)r; }
 #else
 #include <stdio.h>
 #include <unistd.h>
@@ -20,7 +22,7 @@ void audio_wake(void) {}
 #define PERIODS 8
 static struct pcm *pcm;
 static uint32_t step, pos;	/* 16.16 source frames per output frame */
-static double base_rate;
+static double base_rate, follow = 1;
 static int16_t last[2];
 
 static void set_ctl(struct mixer *m, const char *name, int value)
@@ -34,12 +36,25 @@ void audio_volume(int level)
 	/* Headphone amplifier steps are 1 dB: 0 is mute, 63 is full */
 	struct mixer *m = mixer_open(0);
 	if (!m) return;
+#ifdef BOARD_RG_SP
+	/* The line output feeds the amplifier and the headphones, in steps of 1.5 dB. A switch on the board chooses between them. */
+	set_ctl(m, "DAC Playback Volume", 63);
+	set_ctl(m, "DAC Playback Switch", level > 0);
+	set_ctl(m, "Line Out Source Playback Route", 0);	/* stereo */
+	set_ctl(m, "Line Out Playback Volume", level ? 9 + level * 22 / 10 : 0);
+	set_ctl(m, "Line Out Playback Switch", level > 0);
+	set_ctl(m, "Speaker Switch", 1);
+#else
 	set_ctl(m, "DAC Playback Volume", 63);
 	set_ctl(m, "Headphone Source Playback Route", 0);
 	set_ctl(m, "Headphone Playback Volume", level ? 23 + level * 4 : 0);
 	set_ctl(m, "Headphone Playback Switch", level > 0);
+#endif
 	mixer_close(m);
 }
+
+/* A display whose refresh cannot be changed: games run with it, if it is close enough for nobody to hear it */
+void audio_follow(double ratio) { follow = ratio > 0.98 && ratio < 1.02 ? ratio : 1; }
 
 bool audio_open(double source_rate)
 {
@@ -73,7 +88,7 @@ static void put(int16_t *out, size_t n)
 		if (!k) break;
 	}
 	if (n && !fade) { out_last[0] = out[n - 2]; out_last[1] = out[n - 1]; }
-	pcm_writei(pcm, out, n / 2);
+	if (pcm_writei(pcm, out, n / 2) < 0) return;	/* it has run dry; the next call starts it again */
 }
 
 int audio_fill(void)
@@ -91,7 +106,7 @@ void audio_push(const int16_t *s, size_t frames)
 	if (!pcm || !frames) return;
 	if (resting || pcm_get_delay(pcm) < 0) { if (!resting) gaps++; fade = FADE; resting = false; }
 	/* Up to 0.5 % faster or slower, inaudible, to follow the display */
-	double corr = 1.0 + (audio_fill() - 50) / 50.0 * 0.005;
+	double corr = follow + (audio_fill() - 50) / 50.0 * 0.005;
 	step = (uint32_t)(base_rate * corr / RATE * 65536);
 	for (;;) {
 		uint32_t i = pos >> 16, f = (pos & 0xffff) >> 2;

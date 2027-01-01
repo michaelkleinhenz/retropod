@@ -5,7 +5,8 @@
 #define GFX_H
 #include "ui.h"
 
-/* Colours RGB565, optional opacity. Boxes are stored column by column, all else row by row. */
+/* Colours RGB565, optional opacity, size in pixels. Boxes are stored column by column, all else row by row.
+ * Everything below takes positions in units; a scale of 1 shows a picture pixel by pixel. */
 typedef struct { int w, h; uint16_t *px; uint8_t *a; } tex_t;
 tex_t *tex_new(int w, int h, bool alpha);
 void tex_free(tex_t *t);
@@ -25,8 +26,8 @@ float approach(float v, float goal, float step);
 uint16_t colour_scale(uint16_t c, int percent);
 uint16_t colour_mix(uint16_t a, uint16_t b, int t);	/* t: 0..256 of b */
 
-/* Fills the screen with a, blended with b (0..32), both from their offset on, and darkened
- * line by line towards `floor`: dark[y] 0..128. b may be 0. */
+/* Fills the screen with a, blended with b (0..32), both from their offset on (pixels), and darkened
+ * line by line towards `floor`: dark[y] 0..128, y in units. b may be 0. */
 void gfx_background(const tex_t *a, int ax, int ay, const tex_t *b, int bx, int by, int t, const uint8_t *dark, uint16_t floor);
 void gfx_glow(int cx, int cy, int rx, int ry, uint16_t color, int strength);	/* 0..256 */
 void gfx_sprite(canvas_t *c, const tex_t *t, float cx, float cy, float scale, int alpha);

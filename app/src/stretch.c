@@ -7,7 +7,8 @@
 #include <sys/mman.h>
 #endif
 
-#define MAX 400
+#include "board.h"
+#define MAX PX_W
 static const uint16_t *at; static const uint8_t *part; static int count;
 
 /* Averages of RGB565 pixels, one or two at a time */
@@ -53,9 +54,9 @@ static void average(int d, int a, int b)	/* d is neither of the other two */
 
 static bool write_code(void)
 {
-	enum { ROOM = 32768 };
+	enum { ROOM = MAX * 40 + 4096 };	/* 10 instructions a pixel at most */
 	int base = 0, have[2] = { -1, -1 }, half = -1, out = 0;
-	if (count > MAX) return false;	/* 10 instructions a pixel at most */
+	if (count > MAX) return false;
 	if (!code) {
 		code = mmap(0, ROOM, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 		if (code == MAP_FAILED) { code = 0; return false; }

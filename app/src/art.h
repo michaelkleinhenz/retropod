@@ -3,11 +3,12 @@
 #define ART_H
 #include "gfx.h"
 #include "library.h"
-#define BG_W 384		/* larger than the screen, so that it can drift */
-#define BG_H 256
-#define ART_BOX 114		/* boxes and logos fit into these sizes */
-#define ART_LOGO_W 224
-#define ART_LOGO_H 56
+/* All of them in pixels */
+#define BG_W (PX_W + 64 * U)	/* larger than the screen, so that it can drift */
+#define BG_H (PX_H + 16 * U)
+#define ART_BOX (114 * U)	/* boxes and logos fit into these sizes */
+#define ART_LOGO_W (224 * U)
+#define ART_LOGO_H (56 * U)
 
 typedef struct {
 	tex_t *bg, *box, *logo;	/* 0 until loaded; games without a picture get one made up */

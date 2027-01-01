@@ -1,0 +1,6 @@
+#!/bin/sh
+# Switches the device off. Called by the shelf and the player, which have put everything in safety. GPL-2.0-or-later
+sync
+umount /games /system 2>/dev/null
+sync
+poweroff -f

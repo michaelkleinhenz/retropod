@@ -1,0 +1,30 @@
+#!/bin/sh
+# Writes a report about the hardware to the SYSTEM drive of the card. GPL-2.0-or-later
+. /tmp/card
+mountpoint -q /system || mount -t vfat -o ro ${P}1 /system || exit 1
+mount -o remount,rw /system || exit 1
+show() { for f in "$@"; do [ -f "$f" ] && { echo "-- $f"; cat "$f"; }; done; }
+{
+	cat /etc/retropod/board /etc/retropod/version
+	uname -a; cat /proc/cmdline /proc/meminfo /proc/cpuinfo
+	show /tmp/display.txt /tmp/keys.txt /tmp/sound.txt /tmp/retropod.log
+	echo "== cpu"; show /sys/devices/system/cpu/cpufreq/policy0/scaling_* /sys/class/thermal/*/type /sys/class/thermal/*/temp
+	echo "== battery"; show /sys/class/power_supply/*/uevent
+	echo "== buttons"; cat /proc/bus/input/devices
+	echo "== sound"; cat /proc/asound/cards; tinymix
+	echo "== display"; show /sys/class/drm/*/status /sys/class/drm/*/modes /sys/kernel/debug/dri/*/state /sys/class/backlight/*/brightness /sys/class/backlight/*/max_brightness
+	echo "== usb"; show /sys/class/udc/*/state
+	echo "== sleep"; show /sys/power/state /sys/power/mem_sleep /sys/power/suspend_stats/*
+	echo "== card"; cat /proc/partitions /proc/mounts
+	echo "== gpio"; cat /sys/kernel/debug/gpio
+	echo "== supplies"; cat /sys/kernel/debug/regulator/regulator_summary
+	echo "== clocks"; cat /sys/kernel/debug/clk/clk_summary
+	echo "== waiting for"; cat /sys/kernel/debug/devices_deferred
+	echo "== interrupts"; cat /proc/interrupts
+	echo "== processes"; ps
+	echo "== dmesg"; dmesg
+} >/system/report.txt 2>&1
+[ -x /bin/regdump ] && regdump >/system/report-registers.txt 2>&1
+sync
+mount -o remount,ro /system
+echo "report saved"

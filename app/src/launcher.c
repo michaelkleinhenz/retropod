@@ -17,6 +17,7 @@
 #include "favorites.h"
 #include "library.h"
 #include "menu.h"
+#include "power.h"
 #include "resume.h"
 #include "splash.h"
 #include "usb.h"
@@ -24,10 +25,12 @@
 #ifdef HOST
 #define CORES "cores"
 #define SYSTEMS "systems.yaml"
+#define SYSTEMS_BOARD "systems-board.yaml"
 #define PLAYER "./retropod-play"
 #else
 #define CORES "/system/cores"
 #define SYSTEMS "/etc/retropod/systems.yaml"
+#define SYSTEMS_BOARD "/etc/retropod/systems-board.yaml"
 #define PLAYER "/bin/retropod-play"
 #endif
 #define LAST "/tmp/retropod.last"
@@ -40,8 +43,9 @@
 #define SHOWCASE_AFTER 25	/* seconds without a button */
 #define SHOWCASE_EACH 9
 #define SLEEP_AFTER 240
-#define PANE_X 136		/* details: the text on the right */
-#define PANE_W 174
+#define PANE_X (136 + WIDER / 4)	/* details: the text on the right */
+#define PANE_W (SCREEN_W - 10 - PANE_X)
+#define BOX_X (69 + WIDER / 8)	/* and the box on the left */
 #define PI 3.14159265f
 
 static const char *dir;
@@ -82,8 +86,8 @@ static bool exists(const char *p) { struct stat st; return !stat(p, &st) && S_IS
 static void bg_offset(int *ax, int *ay)
 {
 	float wide = 1 + showcase, t = (float)fmod(t_now, 6283.185);
-	*ax = (int)(32 + 7 * wide * sinf(t * 0.21f) + bg_from * (1 - ease_out(bg_mix)) * 17);
-	*ay = (int)(8 + 3.8f * wide * sinf(t * 0.29f + 1));
+	*ax = (int)(U * (32 + 7 * wide * sinf(t * 0.21f) + bg_from * (1 - ease_out(bg_mix)) * 17));
+	*ay = (int)(U * (8 + 3.8f * wide * sinf(t * 0.29f + 1)));
 }
 
 static void bg_step(float dt)
@@ -122,7 +126,7 @@ static void draw_background(uint16_t accent)
 	if (!t) { fill(&screen, 0, 0, SCREEN_W, SCREEN_H, colour_scale(floor, (int)(intro * 100))); return; }
 	bg_offset(&ax, &ay);
 	if (bg_mix < 1 && bg_old) {
-		int oax = (int)clampf(bg_ax - bg_from * ease_out(bg_mix) * 14, 0, BG_W - SCREEN_W);
+		int oax = (int)clampf(bg_ax - bg_from * ease_out(bg_mix) * 14 * U, 0, BG_W - PX_W);
 		gfx_background(bg_old, oax, bg_ay, t, ax, ay, (int)(ease_both(bg_mix) * 32), dark, floor);
 	} else gfx_background(t, ax, ay, 0, 0, 0, 0, dark, floor);
 }
@@ -136,13 +140,13 @@ static const tex_t *back_of(int i)
 	if (!a->box || !a->bg) return 0;
 	if (of == i && from == a->bg) return t;
 	tex_free(t);
-	int w = a->box->w, h = a->box->h, ph = (w - 12) * 2 / 3;
+	int w = a->box->w, h = a->box->h, pw = w - 12 * U, ph = pw * 2 / 3;
 	if ((t = tex_new(w, h, false))) for (int x = 0; x < w; x++) for (int y = 0; y < h; y++) {
 		uint16_t c = colour_scale(a->accent, 34 - y * 16 / h);
-		int px = x - 6, py = y - 8;
-		if (px >= -1 && py >= -1 && px <= w - 12 && py <= ph) c = colour_scale(a->accent, 90);
-		if (px >= 0 && py >= 0 && px < w - 12 && py < ph) c = a->bg->px[(8 + py * 240 / ph) * BG_W + 32 + px * 320 / (w - 12)];
-		else if (y > ph + 18 && x > 8 && x < w - 8 - (y / 7 * 13) % (w / 2) && y < h - 14 && y % 7 < 2) c = colour_scale(a->accent, 62);
+		int px = x - 6 * U, py = y - 8 * U;
+		if (px >= -U && py >= -U && px < pw + U && py < ph + U) c = colour_scale(a->accent, 90);
+		if (px >= 0 && py >= 0 && px < pw && py < ph) c = a->bg->px[(8 * U + py * PX_H / ph) * BG_W + 32 * U + px * PX_W / pw];
+		else if (y > ph + 18 * U && x > 8 * U && x < w - 8 * U - (y / U / 7 * 13 * U) % (w / 2) && y < h - 14 * U && y / U % 7 < 2) c = colour_scale(a->accent, 62);
 		t->px[x * h + y] = c;
 	}
 	of = i; from = a->bg;
@@ -152,13 +156,13 @@ static const tex_t *back_of(int i)
 /* Gold, with a dark rim; made once */
 static const tex_t *star(void)
 {
-	enum { S = 32, K = 4 };
+	enum { S = 32 * U, K = 4 };
 	static tex_t *t;
 	if (t || !(t = tex_new(S, S, true))) return t;
 	for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
 		int in = 0, rim = 0;
 		for (int j = 0; j < K; j++) for (int i = 0; i < K; i++) {
-			float px = x + (i + 0.5f) / K - S / 2.0f, py = y + (j + 0.5f) / K - S / 2.0f - 1;
+			float px = (x + (i + 0.5f) / K - S / 2.0f) / U, py = (y + (j + 0.5f) / K - S / 2.0f) / U - 1;
 			float r = sqrtf(px * px + py * py), a = fmodf(atan2f(px, -py) + 2 * PI + PI / 5, 2 * PI / 5) - PI / 5;
 			/* distance of the edge between a point, at 1, and the notch next to it, at 0.5 */
 			float edge = 0.2939f / (cosf(a) * 0.2939f + sinf(fabsf(a)) * 0.5955f);
@@ -176,11 +180,11 @@ static const tex_t *star(void)
 static void draw_star(int g, const box_t *b, float near)
 {
 	bool now_changed = g == chosen() && t_now - starred < 0.7;
-	float t = (float)(t_now - starred), c = cosf(b->turn), size = 0.78f * b->scale, y = 0;
+	float t = (float)(t_now - starred), c = cosf(b->turn), size = 0.78f * b->scale, y = 0, wide = b->front->w / (float)U, high = b->front->h / (float)U;
 	if (!games[g].favorite && !(now_changed && !star_on)) return;
 	if (c < 0.25f || b->bright < 6) return;
 	int alpha = b->bright * 8;
-	float x = b->x + b->front->w * b->scale * 0.5f * c - 4 * b->scale, top = b->bottom - b->front->h * b->scale + 5 * b->scale;
+	float x = b->x + wide * b->scale * 0.5f * c - 4 * b->scale, top = b->bottom - high * b->scale + 5 * b->scale;
 	if (now_changed && star_on) {
 		size *= t < 0.22f ? 2.6f - 1.9f * ease_out(t / 0.22f) : 0.7f + 0.3f * ease_back((t - 0.22f) / 0.3f);
 		for (int i = 0; i < 9; i++) {	/* sparks */
@@ -198,28 +202,29 @@ static void draw_box(int i, float d)
 	int g = at(i);
 	const art_t *a = art_of(g);
 	if (!a->box) return;
+	const float high = a->box->h / (float)U;
 	float kd = ease_both(details), ks = ease_both(showcase), rise = ease_out((intro - 0.25f - ad * 0.07f) * 1.9f);
 	double t = t_now - since_settled;
 	float sway = near < 0.5f && t > 0.4 ? sinf((float)fmod((t - 0.4) * 1.1, 2 * PI)) * clampf((float)(t - 0.4), 0, 1) : 0;
 	box_t b = { .front = a->box, .spine = colour_scale(a->accent, 62), .shine = -1 };
 
 	/* A place on the shelf ... */
-	float x = 160 + (ad < 1 ? d * 88 : sign * (88 + (ad - 1) * 41)), bottom = FLOOR, scale = 1 - 0.33f * near, angle = -sign * near * 1.02f + sway * 0.13f;
+	float x = MID + (ad < 1 ? d * 88 : sign * (88 + (ad - 1) * 41)), bottom = FLOOR, scale = 1 - 0.33f * near, angle = -sign * near * 1.02f + sway * 0.13f;
 	float light = 32 - near * 11 - (ad > 1 ? (ad - 1) * 5.5f : 0);
 	/* ... or in the details, where only one box is left */
 	if (kd > 0) {
 		float still = turn + ease_both(spin) * 2 * PI + 0.30f + sway * 0.16f;
 		if (near >= 0.5f) kd = ease_out(details * 1.8f);	/* the others leave before the text arrives */
-		x = lerp(x, 69 + d * 340, kd); bottom = lerp(bottom, 116 + a->box->h * 0.51f, kd);
+		x = lerp(x, BOX_X + d * 340, kd); bottom = lerp(bottom, 116 + high * 0.51f, kd);
 		scale = lerp(scale, 1.02f, kd); angle = lerp(angle, near < 0.5f ? still : 0.30f, kd); light = lerp(light, 32 - near * 20, kd);
 	}
 	bottom += (1 - rise) * 170 + ks * 175 + (1 - ease_both(clampf(dealt * 1.45f - ad * 0.09f, 0, 1))) * 170;
 	if (launch > 0) {
 		if (near < 0.5f) {
 			float e = ease_in(launch * 1.25f);
-			x = lerp(x, 160, ease_both(launch * 1.6f)); scale *= 1 + e * 1.9f; angle += ease_both(launch * 1.3f) * 2 * PI;
-			bottom = lerp(bottom, 120 + a->box->h * scale * 0.5f, ease_both(launch * 1.6f)); light *= 1 - ease_both((launch - 0.45f) * 2.4f);
-		} else { x += sign * ease_in(launch * 1.6f) * 260; light *= 1 - launch; }
+			x = lerp(x, MID, ease_both(launch * 1.6f)); scale *= 1 + e * 1.9f; angle += ease_both(launch * 1.3f) * 2 * PI;
+			bottom = lerp(bottom, 120 + high * scale * 0.5f, ease_both(launch * 1.6f)); light *= 1 - ease_both((launch - 0.45f) * 2.4f);
+		} else { x += sign * ease_in(launch * 1.6f) * (MID + 100); light *= 1 - launch; }
 	}
 	/* A picture that has only just been loaded comes up from the dark */
 	light *= ease_out((float)(t_now - a->since_box) / 0.25f);
@@ -244,7 +249,7 @@ static void draw_shelf(bool front)
 	float d = fabsf(pos - mid), strength = (1 - d * 1.4f) * (1 - ease_both(showcase)) * clampf(intro * 2 - 1, 0, 1), kd = ease_both(details);
 	double pulse = pulse_now();
 	if (launch > 0) strength *= 1 - launch;
-	gfx_glow((int)lerp(160, 69, kd), (int)lerp(FLOOR - 52, 116, kd), 125, 95, a->accent, (int)(strength * (118 + 14 * pulse)) & ~7);
+	gfx_glow((int)lerp(MID, BOX_X, kd), (int)lerp(FLOOR - 52, 116, kd), 125, 95, a->accent, (int)(strength * (118 + 14 * pulse)) & ~7);
 	/* From the outside in: the chosen one covers its neighbours */
 	for (int r = reach; r >= 1; r--) for (int s = -1; s <= 1; s += 2) {
 		/* the one that is further away from the middle first */
@@ -264,12 +269,12 @@ static void draw_logo(void)
 		float d = i - pos, alpha = 1 - fabsf(d) * 2.1f;
 		if (alpha <= 0 || !a->logo) continue;
 		float kd = ease_both(details), ks = ease_both(showcase), kl = ease_both(launch * 1.5f), in = ease_back((intro - 0.35f) * 1.8f);
-		float w = a->logo->w, fit = PANE_W / (w - 16) < 0.74f ? PANE_W / (w - 16) : 0.74f;
+		float w = a->logo->w / (float)U, fit = PANE_W / (w - 16) < 0.74f ? PANE_W / (w - 16) : 0.74f;
 		float fresh = ease_out((float)(t_now - a->since_logo) / 0.22f);
-		float x = lerp(160 + d * 150, PANE_X + (w - 16) * fit / 2 + d * 90, kd), y = 38, scale = lerp(1 - fabsf(d) * 0.35f, fit, kd);
-		float big = 280 / w < 1.15f ? 280 / w : 1.15f;
+		float x = lerp(MID + d * 150, PANE_X + (w - 16) * fit / 2 + d * 90, kd), y = 38, scale = lerp(1 - fabsf(d) * 0.35f, fit, kd);
+		float big = (SCREEN_W - 40) / w < 1.15f ? (SCREEN_W - 40) / w : 1.15f;
 		x = lerp(x, 10 + w * big / 2, ks); y = lerp(y, 176, ks); scale = lerp(scale, big, ks);
-		x = lerp(x, 160, kl); y = lerp(y, 120, kl); scale = lerp(scale, 1.12f, kl);
+		x = lerp(x, MID, kl); y = lerp(y, 120, kl); scale = lerp(scale, 1.12f, kl);
 		if (intro < 1) { scale *= 1.5f - 0.5f * in; alpha *= clampf((intro - 0.35f) * 4, 0, 1); }
 		alpha *= fresh * clampf(dealt * 1.5f - 0.5f, 0, 1) * (1 - offer); scale *= 0.92f + 0.08f * fresh;
 		if (fabsf(scale - 1) < 0.004f) scale = 1;
@@ -293,19 +298,20 @@ static void draw_words(uint16_t accent)
 
 	if (fast) snprintf(s, sizeof(s), "%d / %d", wrap(mid) + 1, count); else by_line(g, s, sizeof(s));
 	text_alpha = alpha;
-	text_wrap(&screen, FONT_TEXT, (int)lerp(14, 15, ks), (int)lerp(12, 19, ks), (int)lerp(227, 224, ks), 14, (int)lerp(152, 290, ks), 1, 0, C_TEXT, s);
+	text_wrap(&screen, FONT_TEXT, (int)lerp(14, 15, ks), (int)lerp(12, 19, ks), (int)lerp(227, 224, ks), 14, (int)lerp(152 + WIDER, SCREEN_W - 30, ks), 1, 0, C_TEXT, s);
 	text_alpha = 256;
 	alpha = (int)(256 * base * (1 - ks));
-	if (kd < 0.5f) { int a = (int)(alpha * (1 - kd * 2)); int x = hint(hint(hint(169, 227, "A", "Play", accent, a), 227, "X", "Details", accent, a), 227, "Y", "", accent, a); gfx_sprite(&screen, star(), x + 1, 222, 0.5f, a); }
+	if (kd < 0.5f) { int a = (int)(alpha * (1 - kd * 2)); int x = hint(hint(hint(169 + WIDER, 227, "A", "Play", accent, a), 227, "X", "Details", accent, a), 227, "Y", "", accent, a); gfx_sprite(&screen, star(), x + 1, 222, 0.5f, a); }
 	else { int a = (int)(alpha * (kd * 2 - 1)); int x = hint(hint(hint(PANE_X, 227, "A", "Play", accent, a), 227, "B", "Back", accent, a), 227, "Y", "", accent, a); gfx_sprite(&screen, star(), x + 1, 222, 0.5f, a); }
 	/* A filter is on: a star in the corner; and a short word about what has just changed */
 	if (settings.filter == SHOW_FAVORITES && count < total) gfx_sprite(&screen, star(), 17, 17, 0.62f, (int)(alpha * (1 - kd)));
 	if (toast_until > t_now && launch <= 0) {
 		float left = (float)(toast_until - t_now), k = clampf(left / 0.25f, 0, 1) * clampf((1.6f - left) / 0.15f, 0, 1);
 		int w = text_width(FONT_BOLD, 15, toast) + 28;
-		gfx_round(&screen, 160 - w / 2, 190 - (int)(k * 8), w, 24, 12, RGB(20, 22, 32), (int)(230 * k));
-		text_alpha = (int)(256 * k); text(&screen, FONT_BOLD, 15, 160 - w / 2 + 14, 207 - (int)(k * 8), C_TEXT, toast); text_alpha = 256;
+		gfx_round(&screen, MID - w / 2, 190 - (int)(k * 8), w, 24, 12, RGB(20, 22, 32), (int)(230 * k));
+		text_alpha = (int)(256 * k); text(&screen, FONT_BOLD, 15, MID - w / 2 + 14, 207 - (int)(k * 8), C_TEXT, toast); text_alpha = 256;
 	}
+	battery_draw((int)(alpha * (1 - kd)));
 	/* Where we are */
 	if (count > 1) {
 		int w = SCREEN_W / count < 14 ? 14 : SCREEN_W / count;
@@ -328,13 +334,13 @@ static void make_pane(int i)
 	if (tl > 3) tl = 3;
 	if (dl > 120) dl = 120;
 	int y = 14, h = tl * 17 + (*s ? 20 : 0) + dl * 18 + 6;
-	canvas_t c = { calloc(PANE_W * h, 2), PANE_W, PANE_W, h };
+	canvas_t c = { calloc(PANE_W * U * h * U, 2), PANE_W * U, PANE_W * U, h * U };
 	if (!c.px) return;
 	text_wrap(&c, FONT_BOLD, 16, 0, y, 17, PANE_W, 3, 0, 0xffff, g->title);
 	y += tl * 17;
 	if (*s) { text_wrap(&c, FONT_TEXT, 13, 0, y, 16, PANE_W, 1, 0, RGB(196, 196, 196), s); y += 20; }
 	text_wrap(&c, FONT_TEXT, 15, 0, y + 2, 18, PANE_W, -120, 0, RGB(236, 236, 236), g->description);
-	if ((pane = tex_new(PANE_W, h, true))) for (int k = 0; k < PANE_W * h; k++) { pane->a[k] = (c.px[k] >> 5 & 63) * 255 / 63; pane->px[k] = 0xffff; }
+	if ((pane = tex_new(c.w, c.h, true))) for (int k = 0; k < c.w * c.h; k++) { pane->a[k] = (c.px[k] >> 5 & 63) * 255 / 63; pane->px[k] = 0xffff; }
 	free(c.px);
 	pane_top = 74;
 	scroll_max = h > 212 - pane_top ? (h - (212 - pane_top) + 17) / 18 : 0;
@@ -343,23 +349,23 @@ static void make_pane(int i)
 static void draw_pane(uint16_t accent)
 {
 	float k = ease_out(details * 1.4f - 0.4f) * clampf(1 - fabsf(pos - target) * 1.6f, 0, 1) * clampf(1 - launch * 4, 0, 1);
-	const int bottom = 212, off = (int)(scroll * 18 + 0.5f);
+	const int top = pane_top * U, bottom = 212 * U, off = (int)(scroll * 18 * U + 0.5f);	/* pixels */
 	if (k <= 0 || !pane) return;
-	int x = PANE_X + (int)((1 - k) * 46);
-	for (int y = pane_top; y < bottom; y++) {
-		int row = y - pane_top + off;
+	int x = PANE_X * U + (int)((1 - k) * 46 * U);
+	for (int y = top; y < bottom; y++) {
+		int row = y - top + off;
 		if (row >= pane->h) break;
 		/* Fades out at the edges where there is more to read */
-		int a = (int)(256 * k), up = y - pane_top, down = bottom - y;
-		if (off && up < 14) a = a * up / 14;
-		if (row + down < pane->h && down < 20) a = a * down / 20;
-		uint16_t *d = screen.px + y * SCREEN_W; const uint8_t *p = pane->a + row * PANE_W;
-		for (int i = 0; i < PANE_W && x + i < SCREEN_W; i++) if (p[i]) d[x + i] = colour_mix(d[x + i], C_TEXT, (p[i] * a >> 8) + 4);
+		int a = (int)(256 * k), up = y - top, down = bottom - y;
+		if (off && up < 14 * U) a = a * up / (14 * U);
+		if (row + down < pane->h && down < 20 * U) a = a * down / (20 * U);
+		uint16_t *d = screen.px + y * PX_W; const uint8_t *p = pane->a + row * pane->w;
+		for (int i = 0; i < pane->w && x + i < PX_W; i++) if (p[i]) d[x + i] = colour_mix(d[x + i], C_TEXT, (p[i] * a >> 8) + 4);
 	}
 	if (scroll_max) {
-		int h = bottom - pane_top - 8, s = h * h / (h + scroll_max * 18);
-		shade(&screen, 314, pane_top + 4, 2, h, 0xffff, (int)(k * 36));
-		shade(&screen, 314, pane_top + 4 + (int)((h - s) * scroll / scroll_max), 2, s, accent, (int)(k * 256));
+		int h = 212 - pane_top - 8, s = h * h / (h + scroll_max * 18);
+		shade(&screen, SCREEN_W - 6, pane_top + 4, 2, h, 0xffff, (int)(k * 36));
+		shade(&screen, SCREEN_W - 6, pane_top + 4 + (int)((h - s) * scroll / scroll_max), 2, s, accent, (int)(k * 256));
 	}
 }
 
@@ -369,9 +375,9 @@ static void draw_message(void)
 	if (note <= 0) return;
 	int lines = text_wrap(0, FONT_TEXT, 15, 0, 0, 18, 232, 9, 0, 0, message), h = 30 + 18 * (lines > 8 ? 8 : lines), y = 120 - h / 2 + (int)((1 - k) * 24);
 	gfx_fade(0, (int)(150 * k));
-	gfx_round(&screen, 30, y, 260, h, 10, RGB(38, 41, 54), (int)(250 * k));
+	gfx_round(&screen, MID - 130, y, 260, h, 10, RGB(38, 41, 54), (int)(250 * k));
 	text_alpha = (int)(256 * k);
-	text_wrap(&screen, FONT_TEXT, 15, 44, y + 28, 18, 232, 8, 0, C_TEXT, message);
+	text_wrap(&screen, FONT_TEXT, 15, MID - 116, y + 28, 18, 232, 8, 0, C_TEXT, message);
 	text_alpha = 256;
 }
 
@@ -384,11 +390,11 @@ static void draw_offer(float t)
 	const float bob = sinf((float)fmod(t_now * 1.4, 2 * PI)) * 1.5f;
 	float h = 112, w = left_off->h ? h * left_off->w / left_off->h : 160;
 	if (w > 190) { h *= 190 / w; w = 190; }
-	float x = lerp(160 - w / 2, left_off->x, g), y = lerp(56 + (1 - k) * 40 + bob * (1 - t), left_off->y, g);
-	w = lerp(w, left_off->w, g); h = lerp(h, left_off->h, g);
+	float x = lerp(MID - w / 2, left_off->x / (float)U, g), y = lerp(56 + (1 - k) * 40 + bob * (1 - t), left_off->y / (float)U, g);
+	w = lerp(w, left_off->w / (float)U, g); h = lerp(h, left_off->h / (float)U, g);
 	gfx_fade(0, (int)(lerp(196 * k, 256, g)));
 	int soft = (int)(256 * k * clampf(1 - t * 3, 0, 1));
-	gfx_glow(160, 112, 150, 105, accent, soft * 100 >> 8);
+	gfx_glow(MID, 112, 150, 105, accent, soft * 100 >> 8);
 	if (t < 1) gfx_round(&screen, (int)(x + 0.5f) - 3, (int)(y + 0.5f) - 3, (int)(w + 0.5f) + 6, (int)(h + 0.5f) + 6, 4, accent, soft);
 	gfx_picture(left_off->picture, SNAP_W, SNAP_H, x, y, w, h);
 	text_alpha = soft;
@@ -398,7 +404,7 @@ static void draw_offer(float t)
 	if (tw > 280) tw = 280;
 	text_wrap(&screen, FONT_BOLD, 15, (SCREEN_W - tw) / 2, 194, 16, 282, 1, 0, C_TEXT, games[left_game].title);
 	text_alpha = 256;
-	hint(hint(90, 222, "A", "Continue", accent, soft), 222, "B", "Not now", accent, soft);
+	hint(hint(MID - 70, 222, "A", "Continue", accent, soft), 222, "B", "Not now", accent, soft);
 }
 
 /* A computer is at the other end of the cable: that is worth a question, once */
@@ -411,12 +417,12 @@ static void draw_usb_question(uint16_t accent)
 	float k = ease_out(usb_card);
 	int y = 66 + (int)((1 - k) * 24), a = (int)(256 * k);
 	gfx_fade(0, (int)(160 * k));
-	gfx_round(&screen, 30, y, 260, 112, 10, RGB(38, 41, 54), (int)(250 * k));
+	gfx_round(&screen, MID - 130, y, 260, 112, 10, RGB(38, 41, 54), (int)(250 * k));
 	text_alpha = a;
-	text(&screen, FONT_TITLE, 20, 46, y + 30, C_TEXT, "Connected to a computer");
-	text_wrap(&screen, FONT_TEXT, 15, 46, y + 53, 18, 230, 2, 0, C_TEXT, "Show the card there as a drive, to add games or an update?");
+	text(&screen, FONT_TITLE, 20, MID - 114, y + 30, C_TEXT, "Connected to a computer");
+	text_wrap(&screen, FONT_TEXT, 15, MID - 114, y + 53, 18, 230, 2, 0, C_TEXT, "Show the card there as a drive, to add games or an update?");
 	text_alpha = 256;
-	hint(hint(46, y + 98, "A", "Show it", accent, a), y + 98, "B", "Not now", accent, a);
+	hint(hint(MID - 114, y + 98, "A", "Show it", accent, a), y + 98, "B", "Not now", accent, a);
 }
 
 /* Becomes another process, so that nothing here can still have a file open on the card */
@@ -425,6 +431,8 @@ static void open_usb(void)
 	char *args[] = { "retropod", "--usb", (char *)dir, 0 };
 	usb_answered();
 	favorites_wait();
+	volume_keep();
+	display_settle();
 	art_lock();
 	execv("/proc/self/exe", args);
 	art_unlock();
@@ -470,7 +478,7 @@ static void step_deal(float dt)
 /* All that stands still while nobody presses a button. It is drawn once and then only copied. */
 static void draw_still(uint16_t accent)
 {
-	static uint16_t layer[SCREEN_W * SCREEN_H] __attribute__((aligned(32)));
+	static uint16_t layer[PX_W * PX_H] __attribute__((aligned(32)));
 	static int have[6];
 	static double moved;
 	int ax, ay;
@@ -529,6 +537,7 @@ static void step(void)
 	if (offer > 0 && !going_on) { art_lock(); draw_offer(0); art_unlock(); }
 	draw_usb_question(accent);
 	draw_message();
+	volume_draw(&screen);
 }
 
 static void go(int by)
@@ -573,9 +582,11 @@ static void play(bool go_on)
 	if (go_on) for (float t = 0; t < 1;) { t = clampf((float)(now() - start) / 0.5f + 0.02f, 0, 1); step(); art_lock(); draw_offer(t); art_unlock(); screen_show(); }
 	else while (launch < 1) { launch = clampf((float)(now() - start) / 0.85f + 0.02f, 0, 1); step(); screen_show(); }
 	favorites_wait();
+	volume_keep();
 	art_lock();
 	snprintf(accent, sizeof(accent), "%u", art_of(which)->accent);
 	setenv("RETROPOD_ACCENT", accent, 1);
+	display_settle();
 	execv(PLAYER, args);
 	art_unlock();
 	launch = 0; intro = 0; going_on = offering = false;
@@ -591,11 +602,11 @@ static void explain(const char *title, const char *body)
 		float k = ease_out((float)(now() - start) / 0.5f), t = (float)fmod(now(), 628.3);
 		fill(&screen, 0, 0, SCREEN_W, SCREEN_H, RGB(8, 9, 16));
 		gfx_glow(80 + (int)(40 * sinf(t * 0.5f)), 200, 230, 150, RGB(150, 40, 90), (int)(110 * k));
-		gfx_glow(260 + (int)(30 * sinf(t * 0.4f + 2)), 30, 220, 150, RGB(30, 80, 170), (int)(110 * k));
+		gfx_glow(260 + WIDER + (int)(30 * sinf(t * 0.4f + 2)), 30, 220, 150, RGB(30, 80, 170), (int)(110 * k));
 		text_alpha = (int)(256 * k);
 		int y = 84 + (int)((1 - k) * 20);
-		text_wrap(&screen, FONT_TITLE, 26, 24, y, 26, 272, 1, 0, C_TEXT, title);
-		text_wrap(&screen, FONT_TEXT, 15, 24, y + 28, 19, 272, 7, 0, C_TEXT, body);
+		text_wrap(&screen, FONT_TITLE, 26, 24, y, 26, SCREEN_W - 48, 1, 0, C_TEXT, title);
+		text_wrap(&screen, FONT_TEXT, 15, 24, y + 28, 19, SCREEN_W - 48, 7, 0, C_TEXT, body);
 		text_alpha = 256;
 		hint(hint(24, 227, "A", "Look again", RGB(72, 200, 250), (int)(256 * k)), 227, "X", "Connect to a computer", RGB(72, 200, 250), (int)(256 * k));
 		screen_show();
@@ -604,6 +615,7 @@ static void explain(const char *title, const char *body)
 	} while (!pressed);
 }
 
+#ifndef PRINTED_BUTTONS
 /* TrimUI's names of the four face buttons say nothing about where they are, so ask once */
 static void learn_buttons(void)
 {
@@ -615,13 +627,13 @@ static void learn_buttons(void)
 	while (!done || now() - done < 0.7) {
 		float t = (float)fmod(now() - start, 628.3), k = ease_out((float)(now() - start) / 0.4f);
 		fill(&screen, 0, 0, SCREEN_W, SCREEN_H, RGB(8, 9, 16));
-		gfx_glow(160 + (n < 4 ? at[n][0] * 40 : 0), 146 + (n < 4 ? at[n][1] * 40 : 0), 150, 110, n < 4 ? colour[n] : RGB(92, 222, 120), (int)(90 * k));
+		gfx_glow(MID + (n < 4 ? at[n][0] * 40 : 0), 146 + (n < 4 ? at[n][1] * 40 : 0), 150, 110, n < 4 ? colour[n] : RGB(92, 222, 120), (int)(90 * k));
 		if (n < 4) snprintf(s, sizeof(s), "Press the %s button", place[n]); else snprintf(s, sizeof(s), "All set");
 		text(&screen, FONT_TITLE, 24, (SCREEN_W - text_width(FONT_TITLE, 24, s)) / 2, 40, C_TEXT, s);
 		snprintf(s, sizeof(s), "%s", now() - taken < 1.5 ? "You have already used that one" : n < 4 ? "RetroPod asks this only once" : "");
 		text(&screen, FONT_TEXT, 14, (SCREEN_W - text_width(FONT_TEXT, 14, s)) / 2, 62, C_DIM, s);
 		for (int i = 0; i < 4; i++) {
-			int r = i == n ? 23 + (int)(3 * sinf(t * 6)) : 21, x = 160 + at[i][0] * 44, y = 146 + at[i][1] * 44;
+			int r = i == n ? 23 + (int)(3 * sinf(t * 6)) : 21, x = MID + at[i][0] * 44, y = 146 + at[i][1] * 44;
 			char l[2] = { letter[i], 0 };
 			gfx_round(&screen, x - r, y - r, 2 * r, 2 * r, r, i <= n ? colour[i] : RGB(46, 49, 64), i < n || i == n ? 256 : 220);
 			if (i == n) gfx_round(&screen, x - r + 3, y - r + 3, 2 * r - 6, 2 * r - 6, r - 3, RGB(18, 20, 30), 256);
@@ -641,6 +653,7 @@ static void learn_buttons(void)
 	held = pressed = 0;
 	fprintf(stderr, "buttons: A %d, B %d, X %d, Y %d\n", got[0], got[1], got[2], got[3]);
 }
+#endif
 
 static char *line_of(const char *path)
 {
@@ -656,6 +669,7 @@ static bool load_library(char *error, size_t n, bool boot)
 	settings_apply();
 	snprintf(file, sizeof(file), "%s/systems.yaml", dir);
 	systems_load(file);
+	systems_load(SYSTEMS_BOARD);	/* if the device has any */
 	systems_load(SYSTEMS);
 	total = count = library_load(dir, &games, error, n);
 	if (count <= 0) return false;
@@ -676,6 +690,8 @@ static bool load_library(char *error, size_t n, bool boot)
 	return true;
 }
 
+static void before_power(bool off) { (void)off; favorites_wait(); sync(); }
+
 static void *wake_sound(void *arg) { audio_wake(); return arg; }
 
 int main(int argc, char **argv)
@@ -689,8 +705,8 @@ int main(int argc, char **argv)
 	if (!display_open()) { fprintf(stderr, "no display\n"); return 1; }
 	input_open();
 	display_refresh(0);
-	cpu_fast(false);
-	governor("performance");
+	cpu_fast(U > 1);	/* four times the pixels */
+	governor(GOVERNOR_BUSY);
 	if (usb) {
 		usb_run(dir);
 		char *args[] = { "retropod", (char *)dir, 0 };
@@ -709,8 +725,11 @@ int main(int argc, char **argv)
 		input_poll();
 		if (ready && t > (pressed ? 0 : SPLASH_TIME)) break;
 	}
+	power_before = before_power; power_hold = false;	/* whatever had to be written at the start is on the card */
 	if (!loaded) loaded = load_library(error, sizeof(error), boot);
+#ifndef PRINTED_BUTTONS
 	if (!settings.face_known) { learn_buttons(); boot = false; }
+#endif
 	while (!loaded) {
 		bool other = status && *status;	/* startup has found something wrong itself */
 		explain(other ? "Problem with the card" : count ? "Check the game list" : "No games yet",
@@ -739,10 +758,14 @@ int main(int argc, char **argv)
 		if (!pressed) {
 			double idle = held ? 0 : t_now - seen;
 			if (held) seen = t_now;
+#ifdef WITH_KEYS
+			int level; bool charging;
+			if (idle > SLEEP_AFTER && power_battery(&level, &charging) && !charging) { power_sleep(); seen = t_now; continue; }
+#endif
 			if (idle > SLEEP_AFTER) {	/* save the battery: dark, and nothing moves */
-				display_brightness(1); governor("ondemand"); asleep = true;
+				display_brightness(1); governor(GOVERNOR_IDLE); asleep = true;
 				while (input_idle(3000) && !usb_wants_question()) ;
-				display_brightness(settings.brightness); governor("performance");
+				display_brightness(settings.brightness); governor(GOVERNOR_BUSY);
 			} else {
 				if (idle > SHOWCASE_AFTER && !*message && !offering && !usb_asking) {
 					if (!showcase_on) { showcase_on = true; details_open = false; since_step = t_now; }
@@ -793,7 +816,10 @@ int main(int argc, char **argv)
 		if (pressed & (BTN(B_A) | BTN(B_START))) play(false);
 		if (pressed & BTN(B_MENU)) {
 			art_lock(); uint16_t accent = art_of(chosen())->accent; art_unlock();
-			menu_t m = { .title = "Settings", .accent = accent, .filter = true, .buttons = learn_buttons, .usb = open_usb };
+			menu_t m = { .title = "Settings", .accent = accent, .filter = true, .usb = open_usb };
+#ifndef PRINTED_BUTTONS
+			m.buttons = learn_buttons;
+#endif
 			int before = settings.filter;
 			menu_run(&m);
 			t_now = now();

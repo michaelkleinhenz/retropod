@@ -19,6 +19,7 @@
 #include "libretro.h"
 #include "gfx.h"
 #include "menu.h"
+#include "power.h"
 #include "resume.h"
 #include "stretch.h"
 #include "ui.h"
@@ -59,6 +60,8 @@ static void leave(const char *error)
 	char path[600]; size_t len; void *log;
 #endif
 	resume_end();
+	power_rumble(0);
+	volume_keep();
 	if (error) {
 		fprintf(stderr, "%s\n", error);
 		FILE *f = fopen("/tmp/retropod.error", "w");
@@ -67,9 +70,10 @@ static void leave(const char *error)
 	display_refresh(0);
 #ifndef HOST
 	cpu_fast(false);
-	sys_text(GOVERNOR, "ondemand");
+	sys_text(GOVERNOR, GOVERNOR_IDLE);
 	snprintf(path, sizeof(path), "%s/.retropod/log.txt", games_dir);
 	if ((log = read_file(LOG, &len))) write_file(path, log, len);
+	display_settle();
 	execl("/bin/retropod", "retropod", games_dir, (char *)0);
 #endif
 	exit(!!error);
@@ -82,13 +86,23 @@ static const void *core_px; static size_t core_pitch;	/* last frame as the core 
 static int clear_left, shown;
 
 static struct { int sw, sh, scaling, smooth, dx, dy, dw, dh, ox, oy; } geo;
-static uint16_t sx[SCREEN_W], sy[SCREEN_H];
-static uint8_t wx[SCREEN_W], wy[SCREEN_H];
+static uint16_t sx[PX_W], sy[PX_H];
+static uint8_t wx[PX_W], wy[PX_H];
 
 static void axis(int src, int dst, bool smooth, uint16_t *pos, uint8_t *w)
 {
 	for (int i = 0; i < dst; i++) {
 		if (!smooth) { pos[i] = (2 * i + 1) * src / (2 * dst); w[i] = 0; continue; }
+#if U > 1
+		if (dst >= src) {
+			/* There are pixels enough to keep those of the game sharp: each one on the screen takes the
+			 * colour of the one it lies on, and only where it lies across an edge, the share of both */
+			int from = i * src, to = from + src, p = from / dst, edge = (p + 1) * dst;
+			pos[i] = p; w[i] = to > edge && p + 1 < src ? (4 * (to - edge) + src / 2) / src : 0;
+			if (w[i] == 4) { pos[i]++; w[i] = 0; }
+			continue;
+		}
+#endif
 		int q = (4 * (2 * i + 1) * src / dst - 4 + 1) / 2;	/* source position in quarters */
 		if (q < 0) q = 0;
 		if (q > (src - 1) * 4) q = (src - 1) * 4;
@@ -102,25 +116,29 @@ static void layout(int w, int h)
 	float aspect = av.geometry.aspect_ratio > 0 ? av.geometry.aspect_ratio : (float)w / h;
 	geo.sw = w; geo.sh = h; geo.scaling = settings.scaling; geo.smooth = settings.smooth;
 	geo.ox = geo.oy = 0;
+	int times = 1;
 	if (settings.scaling == SCALE_ORIGINAL) {
-		geo.dw = w < SCREEN_W ? w : SCREEN_W; geo.dh = h < SCREEN_H ? h : SCREEN_H;
-		geo.ox = (w - geo.dw) / 2; geo.oy = (h - geo.dh) / 2;
-	} else if (settings.scaling == SCALE_FULL) { geo.dw = SCREEN_W; geo.dh = SCREEN_H; }
+		/* Every pixel of the game as large as all others: once, twice, three times ... */
+		times = PX_W / w < PX_H / h ? PX_W / w : PX_H / h;
+		if (times < 1) times = 1;
+		geo.dw = w * times < PX_W ? w * times : PX_W; geo.dh = h * times < PX_H ? h * times : PX_H;
+		geo.ox = (w - geo.dw / times) / 2; geo.oy = (h - geo.dh / times) / 2;
+	} else if (settings.scaling == SCALE_FULL) { geo.dw = PX_W; geo.dh = PX_H; }
 	else {
-		geo.dw = SCREEN_W; geo.dh = (int)(SCREEN_W / aspect + 0.5f);
-		if (geo.dh > SCREEN_H) { geo.dh = SCREEN_H; geo.dw = (int)(SCREEN_H * aspect + 0.5f) & ~1; }
+		geo.dw = PX_W; geo.dh = (int)(PX_W / aspect + 0.5f);
+		if (geo.dh > PX_H) { geo.dh = PX_H; geo.dw = (int)(PX_H * aspect + 0.5f) & ~1; }
 	}
-	geo.dx = (SCREEN_W - geo.dw) / 2 & ~1; geo.dy = (SCREEN_H - geo.dh) / 2;
+	geo.dx = (PX_W - geo.dw) / 2 & ~1; geo.dy = (PX_H - geo.dh) / 2;
 	bool one = settings.scaling == SCALE_ORIGINAL;
-	axis(one ? geo.dw : w, geo.dw, !one && settings.smooth, sx, wx);
-	axis(one ? geo.dh : h, geo.dh, !one && settings.smooth, sy, wy);
+	axis(one ? geo.dw / times : w, geo.dw, !one && settings.smooth, sx, wx);
+	axis(one ? geo.dh / times : h, geo.dh, !one && settings.smooth, sy, wy);
 	stretch_prepare(sx, wx, geo.dw);
-	clear_left = 3;
+	clear_left = 4;	/* as many as there are buffers, at most */
 }
 
 static void scale(const uint16_t *src, int pitch, uint16_t *dst, int stride)
 {
-	static uint32_t la[SCREEN_W / 2 + 1], lb[SCREEN_W / 2 + 1];
+	static uint32_t la[PX_W / 2 + 1], lb[PX_W / 2 + 1];
 	uint32_t *a = la, *b = lb;
 	int have_a = -1, have_b = -1;
 
@@ -157,7 +175,7 @@ static const uint16_t *to_565(const void *data, unsigned w, unsigned h, size_t *
 	return buf;
 }
 
-static void clear(uint16_t *d, int stride) { for (int y = 0; y < SCREEN_H; y++) memset(d + y * stride, 0, SCREEN_W * 2); }
+static void clear(uint16_t *d, int stride) { for (int y = 0; y < PX_H; y++) memset(d + y * stride, 0, PX_W * 2); }
 
 static void video(const void *data, unsigned w, unsigned h, size_t pitch)
 {
@@ -168,6 +186,9 @@ static void video(const void *data, unsigned w, unsigned h, size_t pitch)
 	uint16_t *back = display_back();
 	if (clear_left) { clear(back, display_stride); clear_left--; }
 	scale(px, pitch / 2, back, display_stride);
+	canvas_t c = { back, display_stride, PX_W, PX_H };
+	static bool over;
+	if (volume_draw(&c)) over = true; else if (over) { over = false; clear_left = 4; }	/* it may have been on the black border */
 	/* Wait for the display only when ahead. A frame that has taken a little too long would otherwise
 	 * wait for almost another whole one, and a game that needs 17 ms ran at half the speed.
 	 * Without waiting, the picture still changes between two refreshes: there are three buffers. */
@@ -245,13 +266,24 @@ static void show_progress(const char *what, int percent)
 	const char *title = game_title, *a = getenv("RETROPOD_ACCENT");
 	uint16_t accent = a ? atoi(a) : RGB(255, 176, 46);
 	fill(&screen, 0, 0, SCREEN_W, SCREEN_H, C_BG);
-	gfx_glow(160, 250, 240, 130, accent, 70);
-	text_wrap(&screen, FONT_TITLE, 26, 28, 88, 28, 264, 2, 0, C_TEXT, title);
-	text_wrap(&screen, FONT_TEXT, 16, 28, 150, 19, 264, 2, 0, C_DIM, what);
-	gfx_round(&screen, 28, 190, 264, 8, 4, C_PANEL, 256);
-	if (percent > 2) gfx_round(&screen, 28, 190, 264 * (percent > 100 ? 100 : percent) / 100, 8, 4, accent, 256);
+	gfx_glow(MID, 250, 240, 130, accent, 70);
+	text_wrap(&screen, FONT_TITLE, 26, 28, 88, 28, SCREEN_W - 56, 2, 0, C_TEXT, title);
+	text_wrap(&screen, FONT_TEXT, 16, 28, 150, 19, SCREEN_W - 56, 2, 0, C_DIM, what);
+	gfx_round(&screen, 28, 190, SCREEN_W - 56, 8, 4, C_PANEL, 256);
+	if (percent > 2) gfx_round(&screen, 28, 190, (SCREEN_W - 56) * (percent > 100 ? 100 : percent) / 100, 8, 4, accent, 256);
 	screen_show();
 }
+
+#ifdef WITH_KEYS
+static bool rumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength)
+{
+	static uint16_t both[2];
+	if (port || in_menu) return false;
+	both[effect == RETRO_RUMBLE_WEAK] = strength;
+	power_rumble(both[0] > both[1] ? both[0] : both[1]);
+	return true;
+}
+#endif
 
 static bool environment(unsigned cmd, void *data)
 {
@@ -273,6 +305,9 @@ static bool environment(unsigned cmd, void *data)
 		else if (m->level == RETRO_LOG_ERROR) snprintf(core_error, sizeof(core_error), "%s", m->msg);
 		return true;
 	}
+#ifdef WITH_KEYS
+	case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE: ((struct retro_rumble_interface *)data)->set_rumble_state = rumble; return true;
+#endif
 	case RETRO_ENVIRONMENT_SHUTDOWN: core_stops = true; return true;
 	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((struct retro_log_callback *)data)->log = core_log; return true;
 	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS: return true;
@@ -433,29 +468,48 @@ static void snapshot_check(void)
 	if (overdue || since > (played ? 15 : 60) * lazy || (played && since > 4 * lazy && t - touched > lazy)) snapshot();
 }
 
+/* The device is about to sleep, or to switch off: everything goes to the card first */
+static void before_power(bool off)
+{
+	sram_check(true);
+	resume_wait();
+	snapshot();
+	resume_wait();
+	audio_close();
+	(void)off;
+#ifndef HOST
+	size_t len; char path[600]; void *log;
+	snprintf(path, sizeof(path), "%s/.retropod/log.txt", games_dir);
+	if (off && (log = read_file(LOG, &len))) write_file(path, log, len);
+#endif
+	sync();
+}
+static bool slept;
+static void after_power(void) { audio_open(av.timing.sample_rate); slept = true; }
+
 /* A game that goes on in the middle of the action holds its breath until the player is ready */
 static void wait_for_player(uint16_t accent)
 {
 	static const char s[] = "Press a button";
-	static uint16_t still[SCREEN_W * SCREEN_H];
+	static uint16_t still[PX_W * PX_H];
 	int w = text_width(FONT_BOLD, 16, s) + 32;
 	double start = now();
 	in_menu = false;
 	core.run();
 	if (!core_px) return;
 	keep_frame();
-	render_frame(still, SCREEN_W);
+	render_frame(still, PX_W);
 	do {
 		float t = (float)(now() - start), k = ease_out(t / 0.25f);
 		memcpy(screen.px, still, sizeof(still));
-		gfx_round(&screen, 160 - w / 2, 188 + (int)((1 - k) * 12), w, 28, 14, accent, (int)(256 * k * (0.86f + 0.14f * cosf(t * 5))));
+		gfx_round(&screen, MID - w / 2, 188 + (int)((1 - k) * 12), w, 28, 14, accent, (int)(256 * k * (0.86f + 0.14f * cosf(t * 5))));
 		text_alpha = (int)(256 * k);
-		text(&screen, FONT_BOLD, 16, 160 - w / 2 + 16, 207 + (int)((1 - k) * 12), RGB(12, 13, 18), s);
+		text(&screen, FONT_BOLD, 16, MID - w / 2 + 16, 207 + (int)((1 - k) * 12), RGB(12, 13, 18), s);
 		text_alpha = 256;
 		screen_show();
 		input_poll();
 	} while (!pressed || now() - start < 0.2);
-	clear_left = 3;
+	clear_left = 4;
 	audio_pause();
 }
 
@@ -504,9 +558,17 @@ static void limit_memory(void)
 		setrlimit(RLIMIT_DATA, &r);
 	}
 }
-/* Measured, not asked: a loop of 4 cycles on this processor */
 static int cpu_mhz(void)
 {
+#ifdef BOARD_RG_SP
+	int khz = 0;
+	cpu_fast(settings.speed);
+	usleep(20000);
+	FILE *f = fopen("/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq", "r");
+	if (f) { if (fscanf(f, "%d", &khz) != 1) khz = 0; fclose(f); }
+	return khz / 1000;
+#else
+	/* Measured, not asked: a loop of 4 cycles on this processor */
 	double best = 1;
 	cpu_fast(settings.speed);
 	for (int i = 0; i < 4; i++) {
@@ -516,6 +578,7 @@ static int cpu_mhz(void)
 		if (t < best) best = t;
 	}
 	return (int)(4 / best + 0.5);
+#endif
 }
 static void release_reserve(void) { struct rlimit r; if (!getrlimit(RLIMIT_DATA, &r)) { r.rlim_cur = r.rlim_max; setrlimit(RLIMIT_DATA, &r); } }
 #endif
@@ -564,6 +627,7 @@ int main(int argc, char **argv)
 	audio_open(av.timing.sample_rate);
 	settings_apply();
 	display_refresh((int)(av.timing.fps * 1000 + 0.5));
+	if (display_hz() > 0 && av.timing.fps > 0) audio_follow(display_hz() / av.timing.fps);
 
 	const char *accent = getenv("RETROPOD_ACCENT");
 	menu_t menu = { .title = argv[4], .accent = accent ? atoi(accent) : 0, .render = render_frame, .save = state_save, .load = state_load, .thumb = state_thumb };
@@ -572,10 +636,13 @@ int main(int argc, char **argv)
 		if (!strcmp(options[i], "retropod_continue=1") && state_size && continue_snapshot()) wait_for_player(menu.accent ? menu.accent : RGB(255, 176, 46));
 	resume_start(games_dir, rom, state_size);
 	snapped = now();
+	power_before = before_power; power_after = after_power; power_hold = false;
 	double next = now(), second = next + 1, stats = next + 10; int frames = 0, low = 0;
 	for (;;) {
 		input_poll();
+		if (slept) { slept = false; next = now(); stats = next + 10; frames = low = shown = 0; clear_left = 4; }
 		if (pressed & BTN(B_MENU)) {
+			power_rumble(0);
 			audio_pause();
 			sram_check(true);
 			snapshot();

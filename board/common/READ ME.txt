@@ -3,5 +3,5 @@ This is the RetroPod system. Your games go on the other drive, GAMES.
 To update RetroPod, copy retropod-update.zip onto GAMES, not here. It is
 installed at the next start.
 
-If a new version does not start: delete zImage here and rename zImage.old
-to zImage.
+If a new version does not start: delete KERNEL here and rename KERNEL.old
+to KERNEL.

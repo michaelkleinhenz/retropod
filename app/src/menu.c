@@ -4,21 +4,22 @@
 #include <string.h>
 #include "gfx.h"
 #include "menu.h"
+#include "power.h"
 
 enum { SHOW, CONTINUE, SAVE, LOAD, SCALING, SMOOTH, VOLUME, BRIGHTNESS, SPEED, USB, BUTTONS, QUIT };
 static const char *label[] = { "Show", "Continue", "Save state", "Load state", "Scaling", "Smoothing", "Volume", "Brightness", "Speed", "Connect to a computer", "Set up buttons", "Quit game" };
 static const char *show_name[] = { "All games", "Favorites" };
-static const char *scale_name[] = { "Fit", "Full screen", "Original" };
-#define PANEL 196
+static const char *scale_name[] = { "Fit", "Full screen", U > 1 ? "Sharp" : "Original" };
+#define PANEL (196 + WIDER / 2)
 
 static int slot;	/* stays the same while the game runs */
-static uint16_t behind[SCREEN_W * SCREEN_H], glass[SCREEN_W * SCREEN_H];
+static uint16_t behind[PX_W * PX_H], glass[PX_W * PX_H];
 
 static void prepare(const menu_t *m)
 {
-	if (m->render) m->render(behind, SCREEN_W); else memcpy(behind, screen.px, sizeof(behind));
+	if (m->render) m->render(behind, PX_W); else memcpy(behind, screen.px, sizeof(behind));
 	gfx_frost(glass, behind);
-	for (int i = 0; i < SCREEN_W * SCREEN_H; i++) glass[i] = colour_mix(glass[i], RGB(10, 11, 18), 176);
+	for (int i = 0; i < PX_W * PX_H; i++) glass[i] = colour_mix(glass[i], RGB(10, 11, 18), 176);
 }
 
 bool menu_run(const menu_t *m)
@@ -55,11 +56,11 @@ bool menu_run(const menu_t *m)
 		if (leaving && open <= 0) break;
 
 		float k = leaving ? ease_in(open) : ease_out(open);
-		int left = (int)((k - 1) * PANEL), y;
+		int left = (int)((k - 1) * PANEL), y, gone = -left * U;
 		memcpy(screen.px, behind, sizeof(behind));
 		if (quit) gfx_fade(0, (int)((1 - open) * 256));
 		else if (dim > 0) gfx_fade(0, (int)(120 * dim * k));
-		for (y = 0; y < SCREEN_H && left > -PANEL; y++) memcpy(screen.px + y * SCREEN_W, glass + y * SCREEN_W - left, (PANEL + left) * 2);
+		for (y = 0; y < PX_H && left > -PANEL; y++) memcpy(screen.px + y * PX_W, glass + y * PX_W + gone, (PANEL * U - gone) * 2);
 		shade(&screen, PANEL + left - 1, 0, 1, SCREEN_H, accent, 150);
 		text_wrap(&screen, FONT_TITLE, 19, left + 16, m->save ? 30 : 36, 18, PANEL - 28, 1, 0, C_TEXT, m->title);
 
@@ -94,12 +95,13 @@ bool menu_run(const menu_t *m)
 			y = 78;
 			char s[24]; snprintf(s, sizeof(s), "Slot %d", slot + 1);
 			gfx_round(&screen, x - 2, y - 2, THUMB_W + 4, h + 4, 3, filled ? accent : RGB(90, 94, 110), 256);
-			for (int j = 0; j < h; j++) for (int i = 0; i < THUMB_W && x + i < SCREEN_W; i++)
-				screen.px[(y + j) * SCREEN_W + x + i] = filled ? thumb[j * THUMB_W + i] : RGB(24, 26, 34);
+			if (filled) gfx_picture(thumb, THUMB_W, THUMB_H, x, y, THUMB_W, h); else fill(&screen, x, y, THUMB_W, h, RGB(24, 26, 34));
 			if (!filled && x + THUMB_W < SCREEN_W) text(&screen, FONT_TEXT, 14, x + (THUMB_W - text_width(FONT_TEXT, 14, "Empty")) / 2, y + 41, C_DIM, "Empty");
 			text(&screen, FONT_BOLD, 15, x, y - 9, C_TEXT, s);
 			if (*note) text(&screen, FONT_BOLD, 15, x, y + h + 20, C_TEXT, note);
 		}
+		battery_draw((int)(256 * k));
+		volume_draw(&screen);
 		screen_show();
 		input_poll();
 		if (!pressed || leaving) continue;
